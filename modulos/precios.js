@@ -1,0 +1,244 @@
+// Módulo PRECIOS: solicitar (sol_precio), seguimiento con "Cliente enterado",
+// y bandeja de autorización por producto (aut_precio). Nadie autoriza lo que
+// pidió: la interfaz lo bloquea y el trigger lo rechaza de todas formas.
+import {
+  html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion,
+  BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, FRECUENCIAS, ETIQUETA_FREC, ModalTexto
+} from '../ui.js';
+import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
+
+const PAGO = ['Contado', 'Crédito', 'Mixto', 'No dijo'];
+const TONO = { pendiente: '', aprobada: 'teal', rechazada: 'red', anulada: '' };
+let n = 0;
+const filaVacia = () => ({ _id: ++n, marca_competencia: '', producto: '', competidor: '', precio_competencia: null,
+  precio_actual: null, fuente: '', precio_solicitado: null, cantidad: null, unidad: '', frecuencia: '' });
+
+export default function Precios({ ctx, vista }) {
+  return vista === 'autorizar' ? html`<${Autorizar} ctx=${ctx} />` : html`<${Solicitar} ctx=${ctx} />`;
+}
+
+// ---------------------------------------------------------------- solicitar
+function Solicitar({ ctx }) {
+  const tab = ctx.params.tab || (ctx.params.cliente ? 'nueva' : 'nueva');
+  return html`<${Pagina} titulo="Solicitud de precio" texto="Una fila por producto. Gloria o Gerencia autorizan producto por producto.">
+    <${Tabs} valor=${tab} onChange=${(t) => ctx.navegar('sol-precio', { tab: t })} opciones=${[
+      { id: 'nueva', label: 'Nueva solicitud' }, { id: 'seguimiento', label: 'Seguimiento' }]} />
+    ${tab === 'nueva' ? html`<${Nueva} ctx=${ctx} />` : html`<${Seguimiento} ctx=${ctx} />`}
+  <//>`;
+}
+
+function Nueva({ ctx }) {
+  const p = ctx.params;
+  const cat = useCarga(async () => {
+    const [productos, marcas, actores, equivalencias] = await Promise.all([catalogo('productos'), catalogo('marcas'), catalogo('actores'), catalogo('equivalencias')]);
+    let cli = null, consumo = [];
+    if (p.cliente) cli = await q(sb.from('clientes').select('*').eq('codigo', p.cliente).maybeSingle());
+    if (p.llamada) consumo = await q(sb.from('llamada_consumo').select('*').eq('llamada_id', p.llamada));
+    return { productos, marcas, actores, equivalencias, cli, consumo };
+  }, [p.cliente, p.llamada]);
+  return html`<${Estado} c=${cat}>${(d) => html`<${Form} ctx=${ctx} d=${d} />`}<//>`;
+}
+
+function Form({ ctx, d }) {
+  const p = ctx.params;
+  const eqDe = (marca) => (d.equivalencias.filter((e) => e.marca === marca)[0] || {}).producto || '';
+  const [cli, setCli] = useState(d.cli);
+  const [cab, setCab] = useState({ ha_comprado: '', prueba: '', prestara_factura: '', forma_pago: '', urgente: false, info_adicional: '' });
+  // si viene de una llamada, se precargan las líneas de competencia que dijo el cliente
+  const [filas, setFilas] = useState(() => {
+    const deLlamada = d.consumo.filter((c) => c.marca_competencia || (c.producto && c.nos_compra === false)).map((c) => ({
+      ...filaVacia(), marca_competencia: c.marca_competencia || '', producto: c.producto || eqDe(c.marca_competencia),
+      competidor: c.proveedor && c.proveedor !== 'DISTHARSA' ? c.proveedor : '', precio_competencia: c.precio,
+      cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: (c.frecuencia || '').split(':')[0]
+    }));
+    return deLlamada.length ? deLlamada : [filaVacia()];
+  });
+  const [ocupado, setOcupado] = useState(false);
+  const setF = (id, c) => setFilas((fs) => fs.map((f) => (f._id === id ? { ...f, ...c } : f)));
+
+  // precio actual nuestro cuando cambia el producto
+  useEffect(() => {
+    if (!cli) return;
+    filas.forEach((f) => {
+      if (f.producto && f._precioDe !== f.producto) {
+        precioActual(cli, f.producto).then((r) => setF(f._id, { _precioDe: f.producto, precio_actual: r ? r.precio : f.precio_actual, fuente: r ? r.fuente : 'sin precio de referencia' }));
+      }
+    });
+  }, [filas.map((f) => f.producto).join(), cli && cli.codigo]);
+
+  const faltas = [];
+  if (!cli) faltas.push('Cliente');
+  filas.forEach((f, i) => {
+    if (!f.producto) faltas.push(`Fila ${i + 1}: nuestro producto`);
+    if (f.precio_competencia == null) faltas.push(`Fila ${i + 1}: precio de la competencia`);
+    if (!f.competidor) faltas.push(`Fila ${i + 1}: a quién le compra`);
+  });
+  if (!cab.forma_pago) faltas.push('Forma de pago');
+
+  async function enviar() {
+    setOcupado(true);
+    try {
+      await accion(() => rpc('crear_solicitud_precio', {
+        p_cab: { ...cab, cliente: cli.codigo, llamada_id: p.llamada || null, bloque_id: p.bloque || null },
+        p_items: filas.map(({ _id, _precioDe, fuente, ...f }) => f)
+      }), 'Solicitud enviada');
+      if (p.luego === 'credito') ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente });
+      else ctx.navegar('sol-precio', { tab: 'seguimiento' });
+    } catch (e) { setOcupado(false); }
+  }
+
+  return html`
+    ${p.llamada && html`<${Banner} tipo="ok">Solicitud ligada a la llamada recién cerrada.${p.luego === 'credito' ? ' Al enviar, sigue la solicitud de crédito.' : ''}<//>`}
+    <${Card} eyebrow="CLIENTE" titulo=${cli ? cli.nombre : 'Elija el cliente'}>
+      ${cli ? html`<div class="dl">
+        <div><div class="k">Código</div><div class="v mono">${cli.codigo}</div></div>
+        <div><div class="k">Categoría · lista</div><div class="v">${cli.categoria} · ${cli.lista_precio || '—'}</div></div>
+        <div><div class="k">Saldo</div><div class="v mono">${dinero(cli.saldo_sistema)}</div></div>
+        ${!p.cliente && html`<div><${Btn} sm variant="ghost" onClick=${() => setCli(null)}>Cambiar<//></div>`}
+      </div>` : html`<${BuscadorCliente} onElegir=${setCli} />`}
+    <//>
+    <${Card} titulo="Productos" acciones=${html`<${Btn} sm variant="ghost" onClick=${() => setFilas((f) => f.concat([filaVacia()]))}>+ Producto<//>`}>
+      ${filas.map((f, i) => {
+        const dif = f.precio_actual != null && f.precio_competencia != null ? f.precio_actual - f.precio_competencia : null;
+        const pct = dif != null && f.precio_competencia ? (dif / f.precio_competencia) * 100 : null;
+        const eqs = f.marca_competencia ? d.equivalencias.filter((e) => e.marca === f.marca_competencia).map((e) => e.producto) : [];
+        return html`<div class="ficha-l ok" key=${f._id}>
+          <div class="row" style="justify-content:space-between;margin-bottom:6px"><b class="mono">#${i + 1}</b>
+            ${filas.length > 1 && html`<button class="rm" onClick=${() => setFilas((fs) => fs.filter((x) => x._id !== f._id))}>×</button>`}</div>
+          <div class="fila">
+            <${Campo} label="Marca que compra"><select class="in" value=${f.marca_competencia} onChange=${(e) => setF(f._id, { marca_competencia: e.target.value, producto: f.producto || eqDe(e.target.value) })}>
+              <option value="">— (otra / sin marca)</option>${d.marcas.map((m) => html`<option value=${m.codigo}>${m.codigo}</option>`)}</select><//>
+            <${Campo} label="Nuestro producto" req hint=${eqs.length ? 'Equivalentes: ' + eqs.join(', ') : f.marca_competencia ? 'Marca sin equivalente definido' : ''} warn=${f.marca_competencia && !eqs.length}>
+              <${SelProducto} valor=${f.producto} productos=${d.productos} onChange=${(v) => setF(f._id, { producto: v || '' })} /><//>
+            <${Campo} label="Le compra a" req><select class="in" value=${f.competidor} onChange=${(e) => setF(f._id, { competidor: e.target.value })}>
+              <option value="">—</option>${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => html`<option value=${a.codigo}>${a.codigo}</option>`)}</select><//>
+            <${Campo} label="Precio competencia" req><input class="in mono" type="number" step="0.01" value=${f.precio_competencia ?? ''} onInput=${(e) => setF(f._id, { precio_competencia: aNum(e.target.value) })} /><//>
+            <${Campo} label="Nuestro precio actual" hint=${f.fuente}><input class="in mono" type="number" step="0.01" value=${f.precio_actual ?? ''} onInput=${(e) => setF(f._id, { precio_actual: aNum(e.target.value) })} /><//>
+            <${Campo} label="Diferencia"><div class=${'ro dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : (dif > 0 ? '+' : '') + dinero(dif) + ' (' + num(pct, 1) + '%)'}</div><//>
+            <${Campo} label="Precio solicitado"><input class="in mono" type="number" step="0.01" value=${f.precio_solicitado ?? ''} onInput=${(e) => setF(f._id, { precio_solicitado: aNum(e.target.value) })} /><//>
+            <${Campo} label="Cantidad"><input class="in mono" type="number" step="0.01" value=${f.cantidad ?? ''} onInput=${(e) => setF(f._id, { cantidad: aNum(e.target.value) })} /><//>
+            <${Campo} label="Unidad"><select class="in" value=${f.unidad} onChange=${(e) => setF(f._id, { unidad: e.target.value })}><option value="">—</option>${UNIDADES.map((u) => html`<option value=${u}>${u}</option>`)}</select><//>
+            <${Campo} label="Frecuencia"><select class="in" value=${f.frecuencia} onChange=${(e) => setF(f._id, { frecuencia: e.target.value })}><option value="">—</option>${FRECUENCIAS.map((x) => html`<option value=${x}>${ETIQUETA_FREC[x]}</option>`)}</select><//>
+          </div>
+        </div>`;
+      })}
+    <//>
+    <${Card} titulo="Condiciones">
+      <div class="grid">
+        <${Campo} label="¿Ya nos ha comprado?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.ha_comprado} onChange=${(v) => setCab({ ...cab, ha_comprado: v })} /><//>
+        <${Campo} label="¿Acepta prueba?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.prueba} onChange=${(v) => setCab({ ...cab, prueba: v })} /><//>
+        <${Campo} label="¿Presta factura de la competencia?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.prestara_factura} onChange=${(v) => setCab({ ...cab, prestara_factura: v })} /><//>
+        <${Campo} label="Forma de pago" req><${Seg} opciones=${PAGO} valor=${cab.forma_pago} onChange=${(v) => setCab({ ...cab, forma_pago: v })} mal=${!cab.forma_pago} /><//>
+        <${Campo} cls="full" label="Información adicional"><textarea class="in" rows="2" value=${cab.info_adicional} onInput=${(e) => setCab({ ...cab, info_adicional: e.target.value })}></textarea><//>
+        <label class="check"><input type="checkbox" checked=${cab.urgente} onChange=${(e) => setCab({ ...cab, urgente: e.target.checked })} /> Urgente</label>
+      </div>
+    <//>
+    ${faltas.length > 0 && html`<${Banner} tipo="warn"><b>Falta:</b> ${faltas.join(' · ')}<//>`}
+    <div class="actions">
+      <${Btn} onClick=${enviar} disabled=${ocupado || faltas.length > 0}>Enviar solicitud<//>
+      ${p.luego === 'credito' && html`<${Btn} variant="ghost" onClick=${() => ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente })}>Omitir y pasar a crédito<//>`}
+    </div>`;
+}
+
+/* agrupa filas de v_precio_items por solicitud */
+function agrupar(items) {
+  const m = new Map();
+  items.forEach((i) => { if (!m.has(i.solicitud_id)) m.set(i.solicitud_id, []); m.get(i.solicitud_id).push(i); });
+  return [...m.values()];
+}
+
+function Seguimiento({ ctx }) {
+  const c = useCarga(() => q(sb.from('v_precio_items').select('*').eq('solicitante_id', ctx.uid).order('creado_en', { ascending: false }).limit(300)), []);
+  async function enterado(sid) {
+    await accion(() => q(sb.from('solicitud_precio_items').update({ cliente_enterado_en: new Date().toISOString() })
+      .eq('solicitud_id', sid).in('estado', ['aprobada', 'rechazada']).is('cliente_enterado_en', null).select('id')), 'Marcado: cliente enterado');
+    c.recargar();
+  }
+  return html`<${Estado} c=${c}>${(items) => {
+    const grupos = agrupar(items);
+    if (!grupos.length) return html`<${Card}><${Vacio} titulo="Todavía no ha enviado solicitudes" /><//>`;
+    return html`<${Card} titulo="Mis solicitudes" flush><div>${grupos.map((g) => {
+      const s = g[0];
+      const porAvisar = g.filter((i) => (i.estado === 'aprobada' || i.estado === 'rechazada') && !i.cliente_enterado_en).length;
+      return html`<div class="rev"><div class="rev-head">
+          <div><div class="who">${s.cliente_nombre} ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
+            <div class="meta">${s.cliente} · enviada ${fechaHora(s.creado_en)} · ${s.forma_pago || ''}</div></div>
+          <div>${porAvisar > 0 ? html`<${Btn} sm variant="gold" onClick=${() => enterado(s.solicitud_id)}>Cliente enterado (${porAvisar})<//>`
+            : g.every((i) => i.cliente_enterado_en) ? html`<${Chip} tono="teal">cliente enterado<//>` : ''}</div></div>
+        <div class="scroll"><table><thead><tr><th>Producto</th><th>Competencia</th><th class="num">Solicitado</th><th>Estado</th><th class="num">Autorizado</th><th>Por</th><th>Comentario</th></tr></thead>
+        <tbody>${g.map((i) => html`<tr><td class="mono">${i.producto}</td><td>${i.marca_competencia || '—'} · ${dinero(i.precio_competencia)}</td>
+          <td class="num">${dinero(i.precio_solicitado)}</td><td><${Chip} tono=${TONO[i.estado]}>${i.estado}<//></td>
+          <td class="num">${dinero(i.precio_autorizado)}</td><td>${i.resuelto_por_nombre ? i.resuelto_por_nombre + ' · ' + (i.referencia_autorizacion || '') : '—'}</td>
+          <td>${i.comentario || ''}${i.cliente_enterado_en ? html`<div class="sub">Enterado ${fechaHora(i.cliente_enterado_en)}</div>` : ''}</td></tr>`)}</tbody></table></div>
+      </div>`;
+    })}</div><//>`;
+  }}<//>`;
+}
+
+// ---------------------------------------------------------------- autorizar
+function Autorizar({ ctx }) {
+  const [tab, setTab] = useState('pendientes');
+  const c = useCarga(() => (tab === 'pendientes'
+    ? q(sb.from('v_precio_items').select('*').eq('estado', 'pendiente').eq('estado_solicitud', 'pendiente').order('creado_en'))
+    : q(sb.from('v_precio_items').select('*').neq('estado', 'pendiente').order('resuelto_en', { ascending: false }).limit(150))), [tab]);
+  return html`<${Pagina} titulo="Autorizar precios" texto="Resolución por producto. Lo que usted pidió no lo puede autorizar.">
+    <${Tabs} valor=${tab} onChange=${setTab} opciones=${[{ id: 'pendientes', label: 'Pendientes', badge: tab === 'pendientes' && c.datos ? c.datos.length : '' }, { id: 'resueltas', label: 'Resueltas' }]} />
+    <${Estado} c=${c}>${(items) => {
+      const grupos = agrupar(items).sort((a, b) => (b[0].urgente - a[0].urgente));
+      if (!grupos.length) return html`<${Card}><${Vacio} titulo=${tab === 'pendientes' ? 'Sin solicitudes pendientes' : 'Sin resoluciones'} /><//>`;
+      return html`<${Card} flush><div>${grupos.map((g) => html`<${Grupo} key=${g[0].solicitud_id} g=${g} ctx=${ctx} pendientes=${tab === 'pendientes'} onListo=${c.recargar} />`)}</div><//>`;
+    }}<//>
+  <//>`;
+}
+
+function Grupo({ g, ctx, pendientes, onListo }) {
+  const s = g[0];
+  const propia = s.solicitante_id === ctx.uid;
+  return html`<div class="rev"><div class="rev-head">
+      <div><div class="who">${s.cliente_nombre} ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
+        <div class="meta">${s.cliente} · ${s.categoria} · lista ${s.lista_precio || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)}<br/>
+          Ya compró: ${s.ha_comprado || '—'} · Prueba: ${s.prueba || '—'} · Presta factura: ${s.prestara_factura || '—'} · Pago: ${s.forma_pago || '—'}</div></div>
+      ${propia && pendientes && html`<div class="propia">Usted la originó: no puede autorizarla</div>`}
+    </div>
+    ${s.info_adicional && html`<div class="rev-nota">${s.info_adicional}</div>`}
+    <div class="scroll"><table class="revtabla"><thead><tr><th>Producto</th><th>Competencia</th><th class="num">Actual</th><th class="num">Dif.</th><th class="num">Solicitado</th><th>Cant.</th>
+      <th>${pendientes ? 'Resolver' : 'Resolución'}</th></tr></thead>
+      <tbody>${g.map((i) => html`<${FilaAut} key=${i.id} i=${i} ctx=${ctx} propia=${propia} pendientes=${pendientes} onListo=${onListo} />`)}</tbody></table></div>
+  </div>`;
+}
+
+function FilaAut({ i, ctx, propia, pendientes, onListo }) {
+  const [precio, setPrecio] = useState(i.precio_solicitado ?? i.precio_competencia);
+  const [ref, setRef] = useState(ctx.yo.etiqueta_autorizacion || ctx.yo.nombre);
+  const [coment, setComent] = useState('');
+  const [rechazo, setRechazo] = useState(false);
+  const dif = i.precio_actual != null && i.precio_competencia != null ? i.precio_actual - i.precio_competencia : null;
+  async function resolver(estado, comentario) {
+    const r = await accion(() => q(sb.from('solicitud_precio_items').update({
+      estado, precio_autorizado: estado === 'aprobada' ? precio : null, referencia_autorizacion: ref, comentario: comentario || coment || null
+    }).eq('id', i.id).select('id')), estado === 'aprobada' ? 'Precio aprobado' : 'Precio rechazado');
+    if (!r.length) throw new Error('No se pudo resolver (sin permiso o ya resuelto).');
+    onListo();
+  }
+  const prod = html`<td><b class="mono">${i.producto}</b>${i.marca_competencia ? html`<div class="sub">vs ${i.marca_competencia}</div>` : ''}</td>
+    <td>${i.competidor || i.competidor_otro || '—'}<div class="sub">${dinero(i.precio_competencia)}</div></td>
+    <td class="num">${dinero(i.precio_actual)}</td>
+    <td class=${'num dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : dinero(dif)}</td>
+    <td class="num">${dinero(i.precio_solicitado)}</td><td class="mono">${num(i.cantidad)} ${i.unidad || ''}</td>`;
+  if (!pendientes) {
+    return html`<tr>${prod}<td><${Chip} tono=${TONO[i.estado]}>${i.estado}<//> ${i.estado === 'aprobada' ? dinero(i.precio_autorizado) : ''}
+      <div class="sub">${i.resuelto_por_nombre} · ${i.referencia_autorizacion || ''} · ${fechaHora(i.resuelto_en)}${i.comentario ? ' · ' + i.comentario : ''}</div></td></tr>`;
+  }
+  return html`<tr>${prod}<td>
+    <div class="row">
+      <input class="in mono" style="width:100px" type="number" step="0.01" value=${precio ?? ''} disabled=${propia} onInput=${(e) => setPrecio(aNum(e.target.value))} title="Precio autorizado" />
+      <select class="in" style="width:120px" value=${ref} disabled=${propia} onChange=${(e) => setRef(e.target.value)}>
+        ${[...new Set([ref, 'GTS1', 'Gerencia', ctx.yo.nombre])].map((x) => html`<option value=${x}>${x}</option>`)}</select>
+      <input class="in" style="width:160px" placeholder="Comentario" value=${coment} disabled=${propia} onInput=${(e) => setComent(e.target.value)} />
+      <${Btn} sm disabled=${propia || precio == null} onClick=${() => resolver('aprobada')}>Aprobar<//>
+      <${Btn} sm variant="danger" disabled=${propia} onClick=${() => setRechazo(true)}>Rechazar<//>
+    </div>
+    ${rechazo && html`<${ModalTexto} titulo=${'Rechazar ' + i.producto} etiqueta="Motivo del rechazo" boton="Rechazar" variante="danger"
+      valorInicial=${coment} onCancelar=${() => setRechazo(false)} onAceptar=${async (t) => { await resolver('rechazada', t); setRechazo(false); }} />`}
+  </td></tr>`;
+}

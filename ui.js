@@ -1,0 +1,212 @@
+// Componentes y utilidades de interfaz compartidos (htm + preact, sin build)
+import { html, render, useState, useEffect, useMemo, useRef, useCallback } from './vendor/htm-preact-3.1.1.js';
+import { sb, q, ZONA } from './supabase-client.js';
+
+export { html, render, useState, useEffect, useMemo, useRef, useCallback };
+
+// ---------------------------------------------------------------- formatos
+const fmtNum = new Intl.NumberFormat('es-SV', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const dinero = (v) => (v === null || v === undefined || v === '' || isNaN(v) ? '—' : '$' + fmtNum.format(Number(v)));
+export const num = (v, d = 2) => (v === null || v === undefined || v === '' || isNaN(v) ? '—' : Number(v).toLocaleString('es-SV', { maximumFractionDigits: d }));
+export const fecha = (v) => (!v ? '—' : new Date(String(v).length === 10 ? v + 'T12:00:00' : v)
+  .toLocaleDateString('es-SV', { timeZone: ZONA, day: '2-digit', month: 'short', year: 'numeric' }));
+export const hora = (v) => (!v ? '—' : new Date(v).toLocaleTimeString('es-SV', { timeZone: ZONA, hour: '2-digit', minute: '2-digit' }));
+export const fechaHora = (v) => (!v ? '—' : fecha(v) + ' ' + hora(v));
+export function duracion(seg) {
+  if (seg === null || seg === undefined) return '—';
+  const m = Math.floor(seg / 60), s = seg % 60;
+  return m + ':' + String(s).padStart(2, '0');
+}
+export const aNum = (v) => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
+
+// ---------------------------------------------------------------- avisos flotantes
+let ponerToasts = null;
+export function toast(texto, tipo = 'ok', ms = 4500) {
+  if (!ponerToasts) return;
+  const id = Math.random();
+  ponerToasts((l) => l.concat([{ id, texto, tipo }]));
+  setTimeout(() => ponerToasts((l) => l.filter((x) => x.id !== id)), ms);
+}
+export function Toasts() {
+  const [l, setL] = useState([]);
+  ponerToasts = setL;
+  return html`<div class="toasts">${l.map((t) => html`<div key=${t.id} class=${'toast ' + t.tipo}>${t.texto}</div>`)}</div>`;
+}
+
+// ---------------------------------------------------------------- piezas
+export const Pagina = ({ titulo, texto, children }) => html`
+  <div class="wrap">
+    <div class="page-head"><h2>${titulo}</h2>${texto && html`<p>${texto}</p>`}</div>
+    ${children}
+  </div>`;
+
+export const Card = ({ eyebrow, titulo, acciones, flush, children }) => html`
+  <section class="card">
+    ${(titulo || eyebrow || acciones) && html`<header>
+      <div>${eyebrow && html`<div class="eyebrow">${eyebrow}</div>`}${titulo && html`<h3>${titulo}</h3>`}</div>
+      ${acciones && html`<div class="row">${acciones}</div>`}
+    </header>`}
+    <div class=${flush ? 'body flush' : 'body'}>${children}</div>
+  </section>`;
+
+export const Btn = ({ variant = 'primary', sm, children, ...p }) =>
+  html`<button type="button" class=${'btn ' + variant + (sm ? ' sm' : '')} ...${p}>${children}</button>`;
+
+export const Campo = ({ label, req, hint, warn, cls, children }) => html`
+  <div class=${cls || ''}>
+    ${label && html`<label class="lbl">${label}${req && html` <span class="req">*</span>`}</label>`}
+    ${children}
+    ${hint && html`<div class=${'hint' + (warn ? ' warn' : '')}>${hint}</div>`}
+  </div>`;
+
+export const Chip = ({ tono = '', children }) => html`<span class=${'chip ' + tono}>${children}</span>`;
+
+export const Banner = ({ tipo = 'ok', children, onClose }) => html`
+  <div class=${'banner ' + tipo}><div>${children}</div>${onClose && html`<button class="x" onClick=${onClose}>×</button>`}</div>`;
+
+export const Vacio = ({ titulo = 'Nada por aquí', texto }) => html`
+  <div class="empty"><div class="t">${titulo}</div>${texto && html`<div>${texto}</div>`}</div>`;
+
+export const Stat = ({ k, v, tono }) => html`<div class="stat"><div class="k">${k}</div><div class=${'v ' + (tono || '')}>${v}</div></div>`;
+
+export const Tabs = ({ opciones, valor, onChange }) => html`
+  <div class="tabs-in">${opciones.filter(Boolean).map((o) => html`
+    <button class=${valor === o.id ? 'on' : ''} onClick=${() => onChange(o.id)}>
+      ${o.label}${o.badge ? html`<span class="badge">${o.badge}</span>` : ''}
+    </button>`)}</div>`;
+
+export const Seg = ({ opciones, valor, onChange, mal, mini }) => html`
+  <div class=${'seg' + (mal ? ' bad' : '') + (mini ? ' mini' : '')}>${opciones.map((o) => {
+    const v = typeof o === 'string' ? o : o.v, l = typeof o === 'string' ? o : o.l;
+    return html`<button type="button" class=${valor === v ? 'on' : ''} onClick=${() => onChange(valor === v ? '' : v)}>${l}</button>`;
+  })}</div>`;
+
+export const Modal = ({ kicker, titulo, onClose, children, ancho }) => html`
+  <div class="overlay" onClick=${(e) => { if (e.target === e.currentTarget) onClose && onClose(); }}>
+    <div class="modal" style=${ancho ? 'max-width:' + ancho + 'px' : ''}>
+      <header><div>${kicker && html`<div class="kicker">${kicker}</div>`}<h3>${titulo}</h3></div>
+        ${onClose && html`<button class="close" onClick=${onClose}>×</button>`}</header>
+      <div class="body">${children}</div>
+    </div>
+  </div>`;
+
+/* Reemplaza window.prompt: pide un texto (motivo) en un modal */
+export function ModalTexto({ titulo, etiqueta, obligatorio = true, valorInicial = '', boton = 'Aceptar', variante = 'primary', onAceptar, onCancelar }) {
+  const [t, setT] = useState(valorInicial);
+  const [ocupado, setOcupado] = useState(false);
+  const ok = !obligatorio || t.trim().length >= 3;
+  return html`<${Modal} titulo=${titulo} onClose=${onCancelar} ancho="520">
+    <${Campo} label=${etiqueta} req=${obligatorio}>
+      <textarea class="in" rows="4" value=${t} onInput=${(e) => setT(e.target.value)} autofocus></textarea>
+    <//>
+    <div class="row end" style="margin-top:14px">
+      <${Btn} variant="ghost" onClick=${onCancelar}>Cancelar<//>
+      <${Btn} variant=${variante} disabled=${!ok || ocupado} onClick=${async () => { setOcupado(true); try { await onAceptar(t.trim()); } finally { setOcupado(false); } }}>${boton}<//>
+    </div>
+  <//>`;
+}
+
+/* Carga de datos con estado */
+export function useCarga(fn, deps = []) {
+  const [estado, setEstado] = useState({ datos: null, error: null, cargando: true });
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    setEstado((e) => ({ ...e, cargando: true }));
+    fn().then((datos) => vivo && setEstado({ datos, error: null, cargando: false }))
+      .catch((error) => vivo && setEstado({ datos: null, error, cargando: false }));
+    return () => { vivo = false; };
+  }, deps.concat([n]));
+  return { ...estado, recargar: () => setN((x) => x + 1) };
+}
+
+export const Estado = ({ c, children }) => {
+  if (c.error) return html`<${Banner} tipo="error">${c.error.message}<//>`;
+  if (c.cargando && !c.datos) return html`<div class="empty">Cargando…</div>`;
+  return children(c.datos);
+};
+
+/* Ejecuta una acción con aviso de éxito/error */
+export async function accion(fn, exito) {
+  try {
+    const r = await fn();
+    if (exito) toast(exito);
+    return r;
+  } catch (e) {
+    toast(e.message || String(e), 'error', 7000);
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- buscador de clientes
+/* Busca por código o nombre. Por defecto solo activos de categorías activas. */
+export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'Código o nombre del cliente', rutasPropias }) {
+  const [t, setT] = useState('');
+  const [res, setRes] = useState([]);
+  const [hi, setHi] = useState(0);
+  const [abierto, setAbierto] = useState(false);
+  const temp = useRef(null);
+  useEffect(() => {
+    clearTimeout(temp.current);
+    const txt = t.trim();
+    if (txt.length < 2) { setRes([]); return; }
+    temp.current = setTimeout(async () => {
+      const limpio = txt.replace(/[,()*%]/g, ' ').trim();
+      let cons = sb.from('clientes').select('codigo, nombre, categoria, ruta, saldo_sistema, rotacion, activo, lista_precio, limite_credito')
+        .or(`codigo.ilike.*${limpio}*,nombre.ilike.*${limpio}*`).order('nombre').limit(15);
+      cons = inactivos ? cons.eq('activo', false) : cons.eq('activo', true).in('categoria', ['PN', 'TD', 'SD']);
+      try { setRes(await q(cons)); setHi(0); setAbierto(true); } catch (e) { toast(e.message, 'error'); }
+    }, 220);
+  }, [t]);
+  const fuera = (c) => rutasPropias && rutasPropias.length && !rutasPropias.includes(c.ruta);
+  function elegir(c) { setAbierto(false); setT(''); onElegir(c); }
+  return html`<div class="suggest-wrap">
+    <input class="in" placeholder=${placeholder} value=${t} onInput=${(e) => setT(e.target.value)}
+      onFocus=${() => setAbierto(true)} onBlur=${() => setTimeout(() => setAbierto(false), 180)}
+      onKeyDown=${(e) => {
+        if (e.key === 'ArrowDown') { setHi((h) => Math.min(h + 1, res.length - 1)); e.preventDefault(); }
+        if (e.key === 'ArrowUp') { setHi((h) => Math.max(h - 1, 0)); e.preventDefault(); }
+        if (e.key === 'Enter' && res[hi]) { elegir(res[hi]); e.preventDefault(); }
+      }} />
+    ${abierto && res.length > 0 && html`<div class="suggest">${res.map((c, i) => html`
+      <button class=${i === hi ? 'hi' : ''} onMouseDown=${(e) => { e.preventDefault(); elegir(c); }}>
+        <div class="c">${c.codigo} · ${c.categoria} · ruta ${c.ruta || '—'}${fuera(c) ? ' · FUERA DE CARTERA' : ''}</div>
+        <div class="n">${c.nombre}</div>
+        <div class="m">Saldo ${dinero(c.saldo_sistema)} · rotación ${num(c.rotacion)}</div>
+      </button>`)}</div>`}
+    ${abierto && t.trim().length >= 2 && res.length === 0 && html`<div class="hint">Sin resultados${inactivos ? ' entre clientes de baja' : ' entre clientes activos PN/TD/SD'}.</div>`}
+  </div>`;
+}
+
+/* Selector de producto Distharsa (código + nombre) */
+export function SelProducto({ valor, onChange, productos, amb, vacio = '— producto —' }) {
+  return html`<select class=${'in' + (amb ? ' amb' : '')} value=${valor || ''} onChange=${(e) => onChange(e.target.value || null)}>
+    <option value="">${vacio}</option>
+    ${productos.map((p) => html`<option value=${p.codigo}>${p.codigo} · ${p.nombre}</option>`)}
+  </select>`;
+}
+
+export const UNIDADES = ['quintales', 'sacos', 'arrobas', 'cajas', 'fardos', 'unidades', 'libras'];
+export const FRECUENCIAS = ['diario', 'semanal', 'quincenal', 'mensual', 'ocasional', 'dia_especifico'];
+export const ETIQUETA_FREC = { diario: 'Diario', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual', ocasional: 'Ocasional', dia_especifico: 'Día específico' };
+
+/* Descarga un libro de Excel con varias hojas: { 'Hoja': [filas] } */
+export function descargarExcel(nombre, hojas) {
+  const XLSX = window.XLSX;
+  if (!XLSX) throw new Error('No cargó la librería de Excel (SheetJS). Revise su conexión.');
+  const wb = XLSX.utils.book_new();
+  Object.entries(hojas).forEach(([h, filas]) => {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas.length ? filas : [{ '(sin datos)': '' }]), h.slice(0, 31));
+  });
+  XLSX.writeFile(wb, nombre);
+}
+
+/* Lee un Excel/CSV a filas (objetos) usando la primera hoja */
+export async function leerExcel(file) {
+  const XLSX = window.XLSX;
+  if (!XLSX) throw new Error('No cargó la librería de Excel (SheetJS). Revise su conexión.');
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+  const hoja = wb.Sheets[wb.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(hoja, { defval: '', raw: true });
+}

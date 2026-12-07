@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Distharsa · Monitoreo comercial</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230D2137'/><text x='16' y='22' font-size='16' font-family='Arial' font-weight='700' fill='%23C08A3E' text-anchor='middle'>D</text></svg>" />
+<link rel="stylesheet" href="vendor/fuentes.css" />
+<link rel="stylesheet" href="styles.css" />
+<!-- Librerías: Supabase y htm/preact van en vendor/ (sin CDN); SheetJS se carga del CDN oficial de SheetJS -->
+<script src="vendor/supabase-2.120.0.js"></script>
+<!-- SheetJS: primero la copia local (vendor/xlsx.full.min.js, versión 0.20.3 oficial);
+     si no está, cae al CDN oficial para que la app siga funcionando -->
+<script src="vendor/xlsx.full.min.js" defer
+  onerror="var s=document.createElement('script');s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';document.head.appendChild(s)"></script>
+<script src="parser-bot.js"></script>
+</head>
+<body>
+<div id="app"><div class="cargando">Cargando…</div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
