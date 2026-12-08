@@ -13,7 +13,7 @@ export const MENU = [
   { id: 'sol-credito', modulos: ['sol_credito'], label: 'Solicitud de crédito', sub: 'crear y seguimiento', archivo: 'credito.js', vista: 'solicitar' },
   { id: 'aut-credito', modulos: ['aut_credito'], label: 'Autorizar crédito', sub: 'bandeja', archivo: 'credito.js', vista: 'autorizar' },
   { id: 'bajas', modulos: ['aut_baja'], label: 'Bajas de clientes', sub: 'aprobar y reactivar', archivo: 'bajas.js' },
-  { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'clientes, ventas, precios', archivo: 'cargas.js' },
+  { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'CLIENTE.DBF y precios', archivo: 'cargas.js' },
   { id: 'personal', modulos: ['rep_personal'], label: 'Reporte de personal', sub: 'acciones', archivo: 'personal.js', vista: 'reportar' },
   { id: 'empleados', modulos: ['empleados'], label: 'Empleados', sub: 'catálogo y anulaciones', archivo: 'personal.js', vista: 'empleados' },
   { id: 'exportar', modulos: ['export'], label: 'Exportar', sub: 'Excel por fechas', archivo: 'exportar.js' },

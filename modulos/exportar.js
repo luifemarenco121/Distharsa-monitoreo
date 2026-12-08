@@ -55,7 +55,7 @@ export default function Exportar() {
           Id: x.id, Fecha: fecha(x.creado_en), Solicitó: x.solicitante_nombre, Código: x.cliente, Cliente: x.cliente_nombre,
           Productos: (x.productos_solicitados || []).map((p) => p.producto + (p.cantidad ? ' x' + p.cantidad : '') + (p.unidad ? ' ' + p.unidad : '')).join(', '),
           'Sale el pedido': x.fecha_salida_pedido, 'Monto solicitado': x.monto_solicitado, 'Plazo (días)': x.plazo_dias, Saldo: x.saldo_actual,
-          'Límite': x.limite_actual, 'Días mora': x.dias_mora, Rotación: x.rotacion, 'Origen rotación': x.rotacion_origen, Justificación: x.justificacion,
+          'Límite': x.limite_actual, 'Días mora': x.dias_mora, 'Compras 4 semanas': x.compras_4_semanas, Rotación: x.rotacion, 'Origen rotación': x.rotacion_origen, Justificación: x.justificacion,
           Estado: x.estado, 'Monto autorizado': x.monto_autorizado, Resolvió: x.resuelto_por_nombre, Instancia: x.instancia, Observaciones: x.observaciones
         }));
       }

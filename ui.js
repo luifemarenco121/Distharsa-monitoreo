@@ -152,7 +152,7 @@ export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'C�
     if (txt.length < 2) { setRes([]); return; }
     temp.current = setTimeout(async () => {
       const limpio = txt.replace(/[,()*%]/g, ' ').trim();
-      let cons = sb.from('clientes').select('codigo, nombre, categoria, ruta, saldo_sistema, rotacion, activo, lista_precio, limite_credito')
+      let cons = sb.from('clientes').select('codigo, nombre, categoria, ruta, saldo_sistema, ultima_compra, activo, lista_precio, limite_credito')
         .or(`codigo.ilike.*${limpio}*,nombre.ilike.*${limpio}*`).order('nombre').limit(15);
       cons = inactivos ? cons.eq('activo', false) : cons.eq('activo', true).in('categoria', ['PN', 'TD', 'SD']);
       try { setRes(await q(cons)); setHi(0); setAbierto(true); } catch (e) { toast(e.message, 'error'); }
@@ -172,7 +172,7 @@ export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'C�
       <button class=${i === hi ? 'hi' : ''} onMouseDown=${(e) => { e.preventDefault(); elegir(c); }}>
         <div class="c">${c.codigo} · ${c.categoria} · ruta ${c.ruta || '—'}${fuera(c) ? ' · FUERA DE CARTERA' : ''}</div>
         <div class="n">${c.nombre}</div>
-        <div class="m">Saldo ${dinero(c.saldo_sistema)} · rotación ${num(c.rotacion)}</div>
+        <div class="m">Saldo ${dinero(c.saldo_sistema)} · última compra ${c.ultima_compra || '—'}</div>
       </button>`)}</div>`}
     ${abierto && t.trim().length >= 2 && res.length === 0 && html`<div class="hint">Sin resultados${inactivos ? ' entre clientes de baja' : ' entre clientes activos PN/TD/SD'}.</div>`}
   </div>`;
@@ -209,4 +209,45 @@ export async function leerExcel(file) {
   const wb = XLSX.read(buf, { type: 'array', cellDates: true });
   const hoja = wb.Sheets[wb.SheetNames[0]];
   return XLSX.utils.sheet_to_json(hoja, { defval: '', raw: true });
+}
+
+/* Lector propio de DBF (dBASE III / FoxPro) para CLIENTE.DBF del sistema
+   administrativo. No depende de SheetJS. Texto en página de códigos 850
+   (DOS Latin-1, la del sistema). Fechas D → 'YYYY-MM-DD'. Omite registros
+   marcados como borrados (*). Devuelve { filas, campos, borrados }. */
+const CP850 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´­±‗¾¶§÷¸°¨·¹³²■ ";
+function texto850(bytes, ini, fin) {
+  let s = '';
+  // Bytes de control (NUL de relleno, etc.) se vuelven espacio: Postgres no acepta \u0000 en texto.
+  for (let i = ini; i < fin; i++) { const b = bytes[i]; s += b < 32 || b === 127 ? ' ' : b < 128 ? String.fromCharCode(b) : CP850[b - 128]; }
+  return s;
+}
+export async function leerDBF(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const dv = new DataView(buf.buffer);
+  const ver = buf[0] & 0x07;
+  if (buf.length < 64 || (ver !== 3 && buf[0] !== 0x30 && buf[0] !== 0xF5)) throw new Error('El archivo no parece un DBF válido.');
+  const n = dv.getUint32(4, true), largoCab = dv.getUint16(8, true), largoReg = dv.getUint16(10, true);
+  const campos = [];
+  for (let o = 32; o < largoCab - 1 && buf[o] !== 0x0D; o += 32) {
+    let fin = o; while (fin < o + 11 && buf[fin] !== 0) fin++;
+    campos.push({ nombre: texto850(buf, o, fin).trim().toUpperCase(), tipo: String.fromCharCode(buf[o + 11]), largo: buf[o + 16], dec: buf[o + 17] });
+  }
+  if (!campos.length) throw new Error('El DBF no tiene campos.');
+  const filas = []; let borrados = 0;
+  for (let i = 0; i < n; i++) {
+    const ini = largoCab + i * largoReg;
+    if (ini + largoReg > buf.length) break;                 // archivo truncado: se lee lo que hay
+    if (buf[ini] === 0x2A) { borrados++; continue; }         // '*' = registro borrado
+    const fila = {}; let p = ini + 1;
+    for (const c of campos) {
+      let v = texto850(buf, p, p + c.largo).replace(/\s+/g, ' ').trim();
+      if (c.tipo === 'D') v = /^\d{8}$/.test(v) ? v.slice(0, 4) + '-' + v.slice(4, 6) + '-' + v.slice(6, 8) : '';
+      else if (c.tipo === 'L') v = /^[TtYy]$/.test(v) ? 'true' : /^[FfNn]$/.test(v) ? 'false' : '';
+      fila[c.nombre] = v;
+      p += c.largo;
+    }
+    filas.push(fila);
+  }
+  return { filas, campos: campos.map((c) => c.nombre), borrados };
 }

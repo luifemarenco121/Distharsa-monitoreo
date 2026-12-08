@@ -1,15 +1,24 @@
-// Módulo CRÉDITO: solicitud (sol_credito) con saldo, rotación (precargada de
-// rotacion_cliente(), editable), productos, fecha de salida del pedido, monto y
-// plazo; bandeja de resolución (aut_credito) con reglas de monto/mora y bloqueo
-// de autoaprobación (también lo impone el trigger).
+// Módulo CRÉDITO: solicitud (sol_credito) donde la monitora digita el saldo
+// actual y las compras de las últimas 4 semanas; la rotación = compras / saldo
+// la calcula el servidor (no editable; saldo 0 = "sin saldo"). Productos,
+// fecha de salida del pedido, monto y plazo. Bandeja de resolución
+// (aut_credito) con reglas de monto/mora y bloqueo de autoaprobación.
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion,
   BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
 } from '../ui.js';
-import { sb, q, rpc, catalogo, hoyISO } from '../supabase-client.js';
+import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
 const NIVEL = { monitora: 1, supervisora: 2, gerencia: 3 };
+
+/* Misma fórmula que priv.rotacion_de en el servidor (que es la que vale) */
+export function rotacionDe(compras, saldo) {
+  if (compras == null || saldo == null) return { valor: null, texto: '—' };
+  if (!(Number(saldo) > 0)) return { valor: null, texto: 'sin saldo' };
+  const v = Math.round((Number(compras) / Number(saldo)) * 100) / 100;
+  return { valor: v, texto: num(v) };
+}
 
 export default function Credito({ ctx, vista }) {
   return vista === 'autorizar' ? html`<${Autorizar} ctx=${ctx} />` : html`<${Solicitar} ctx=${ctx} />`;
@@ -37,20 +46,15 @@ function Nueva({ ctx }) {
 function Form({ ctx, d }) {
   const p = ctx.params;
   const [cli, setCli] = useState(d.cli);
-  const [f, setF] = useState({ saldo_actual: null, limite_actual: null, dias_mora: null, rotacion: null, rotacion_origen: null,
+  const [f, setF] = useState({ saldo_actual: null, compras_4_semanas: null, limite_actual: null, dias_mora: null,
     fecha_salida_pedido: '', monto_solicitado: null, plazo_dias: null, justificacion: '' });
-  const [rotSug, setRotSug] = useState(null);
   const [prods, setProds] = useState(d.consumo.length ? d.consumo.map((x) => ({ producto: x.producto, cantidad: x.cantidad, unidad: x.unidad || '' }))
     : [{ producto: '', cantidad: null, unidad: '' }]);
   const [ocupado, setOcupado] = useState(false);
   useEffect(() => {
     if (!cli) return;
-    setF((x) => ({ ...x, saldo_actual: cli.saldo_sistema, limite_actual: cli.limite_credito }));
-    rpc('rotacion_cliente', { p_codigo: cli.codigo }).then((r) => {
-      const v = r && r[0];
-      setRotSug(v || null);
-      if (v && v.valor != null) setF((x) => ({ ...x, rotacion: Number(v.valor), rotacion_origen: v.origen }));
-    }).catch(() => {});
+    // el saldo NO se precarga: la monitora lo confirma con el cliente (el DBF puede estar atrasado)
+    setF((x) => ({ ...x, limite_actual: cli.limite_credito }));
   }, [cli && cli.codigo]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'number' ? aNum(e.target.value) : e.target.value });
 
@@ -59,7 +63,9 @@ function Form({ ctx, d }) {
   if (!(f.monto_solicitado > 0)) faltas.push('Monto solicitado');
   if (!f.fecha_salida_pedido) faltas.push('Cuándo sale el pedido');
   if (!prods.some((x) => x.producto)) faltas.push('Al menos un producto');
-  if (f.rotacion != null && !f.rotacion_origen) faltas.push('Origen de la rotación');
+  if (f.saldo_actual == null || f.saldo_actual < 0) faltas.push('Saldo actual del cliente');
+  if (f.compras_4_semanas == null || f.compras_4_semanas < 0) faltas.push('Compras de las últimas 4 semanas');
+  const rot = rotacionDe(f.compras_4_semanas, f.saldo_actual);
 
   async function enviar() {
     setOcupado(true);
@@ -80,12 +86,12 @@ function Form({ ctx, d }) {
     <//>
     ${cli && html`<${Card} titulo="Situación del cliente">
       <div class="grid">
-        <${Campo} label="Saldo actual" hint="Del sistema; corríjalo si el cliente dijo otro"><input class="in mono" type="number" step="0.01" value=${f.saldo_actual ?? ''} onInput=${set('saldo_actual')} /><//>
+        <${Campo} label="Saldo actual" req hint="Confírmelo con el cliente o con el estado de cuenta"><input class=${'in mono' + (f.saldo_actual == null ? ' bad' : '')} type="number" step="0.01" min="0" value=${f.saldo_actual ?? ''} onInput=${set('saldo_actual')} /><//>
+        <${Campo} label="Compras últimas 4 semanas" req hint="Total en $ de lo que compró en las últimas 4 semanas"><input class=${'in mono' + (f.compras_4_semanas == null ? ' bad' : '')} type="number" step="0.01" min="0" value=${f.compras_4_semanas ?? ''} onInput=${set('compras_4_semanas')} /><//>
+        <${Campo} label="Rotación (calculada)" hint="Compras 4 semanas ÷ saldo. La calcula el sistema; no se edita.">
+          <div class="ro mono">${rot.texto}</div><//>
         <${Campo} label="Límite actual"><input class="in mono" type="number" step="0.01" value=${f.limite_actual ?? ''} onInput=${set('limite_actual')} /><//>
         <${Campo} label="Días de mora"><input class="in mono" type="number" value=${f.dias_mora ?? ''} onInput=${set('dias_mora')} /><//>
-        <${Campo} label="Rotación" hint=${rotSug && rotSug.valor != null ? `Sugerida ${num(rotSug.valor)} (${rotSug.origen}${rotSug.ventas != null ? ': ventas ' + dinero(rotSug.ventas) + ' / saldo ' + dinero(rotSug.saldo) : ''})` : 'Sin dato: escríbala si la conoce'}>
-          <input class="in mono" type="number" step="0.01" value=${f.rotacion ?? ''}
-            onInput=${(e) => setF({ ...f, rotacion: aNum(e.target.value), rotacion_origen: e.target.value === '' ? null : 'manual' })} /><//>
       </div>
     <//>`}
     <${Card} titulo="Productos que solicita a crédito" acciones=${html`<${Btn} sm variant="ghost" onClick=${() => setProds(prods.concat([{ producto: '', cantidad: null, unidad: '' }]))}>+ Producto<//>`}>
@@ -178,7 +184,8 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
       <div><div class="k">Saldo</div><div class="v mono">${dinero(s.saldo_actual)}</div></div>
       <div><div class="k">Límite actual</div><div class="v mono">${dinero(s.limite_actual)}</div></div>
       <div><div class="k">Mora</div><div class="v mono">${s.dias_mora ?? '—'} días</div></div>
-      <div><div class="k">Rotación</div><div class="v mono">${num(s.rotacion)} <span class="small muted">${s.rotacion_origen || ''}</span></div></div>
+      <div><div class="k">Compras 4 semanas</div><div class="v mono">${s.compras_4_semanas == null ? '—' : dinero(s.compras_4_semanas)}</div></div>
+      <div><div class="k">Rotación</div><div class="v mono">${s.compras_4_semanas == null ? (s.rotacion == null ? '—' : num(s.rotacion) + ' (anterior)') : rotacionDe(s.compras_4_semanas, s.saldo_actual).texto}</div></div>
       <div><div class="k">Plazo</div><div class="v mono">${s.plazo_dias ?? '—'} días</div></div>
       <div><div class="k">Productos</div><div class="v small">${listaProds(s.productos_solicitados)}</div></div>
     </div>

@@ -1,8 +1,9 @@
-// Módulo CARGAR DATOS: clientes (Excel diario), ventas del período (para
-// rotación) y tabla de precios de referencia. Lee el archivo en el navegador
-// con SheetJS (xlsx, xls, csv o dbf) y llama a los RPC del servidor, que
-// hacen el upsert sin borrar nada.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion, leerExcel, num, fechaHora, dinero } from '../ui.js';
+// Módulo CARGAR DATOS: CLIENTE.DBF diario (solo Supervisora o Gerencia) y
+// tabla de precios de referencia. El DBF se lee en el navegador con un
+// lector propio (página de códigos 850); Excel/CSV con SheetJS. El servidor
+// hace upsert por código: el dato del día reemplaza al anterior y ningún
+// cliente se borra.
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion, leerExcel, leerDBF, num, fechaHora, dinero } from '../ui.js';
 import { sb, q, rpc } from '../supabase-client.js';
 
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
@@ -12,7 +13,7 @@ const CAMPOS = {
   codigo: ['codclt', 'codigo', 'cod', 'codcliente', 'codigocliente', 'clave', 'newcod', 'id'],
   nombre: ['nombre', 'cliente', 'nombrecliente', 'razonsocial', 'nombredelcliente'],
   categoria: ['tipoclt', 'categoria', 'clasfis', 'cat', 'segmento', 'tipocliente', 'tipo'],
-  ruta: ['vendedor', 'ruta', 'zona', 'cartera', 'rutaventa', 'territorio'],
+  ruta: ['vendedor', 'ruta', 'rutaventa', 'territorio'],
   telefonos: ['telef1', 'telefonos', 'telefono', 'tel', 'celular', 'contacto', 'numero'],
   telefono2: ['telef2', 'telefono2', 'tel2', 'celular2', 'telefonos2'],
   saldo_sistema: ['salfn', 'saldosistema', 'saldo', 'saldoactual', 'saldopendiente'],
@@ -20,12 +21,15 @@ const CAMPOS = {
   ultima_compra: ['fultcomp', 'ultimacompra', 'fechaultimacompra'],
   ultimo_pago: ['fultpago', 'ultimopago', 'fechaultimopago'],
   limite_credito: ['limcred', 'limitecredito', 'limite'],
-  plazo: ['plazo'], dia_cobro: ['diacobro', 'diadecobro'], promedio: ['promedio'], rotacion: ['rotacion'],
-  qmes: ['qmes'], qmax: ['qmax'], lista_precio: ['precio', 'listaprecio'],
+  plazo: ['plazo'], dia_cobro: ['diacobro', 'diadecobro'], promedio: ['promedio'],
+  qmes: ['qmes'], qmax: ['qmax'],
   establecimiento: ['estableci', 'establecimiento'], direccion: ['direc', 'direccion'], municipio: ['municipi', 'municipio'],
   departamento: ['depart', 'departamento'], referencia: ['refer', 'referencia'],
   fecha_incobrable: ['fincobrab', 'fechaincobrable'], monto_incobrable: ['montoinco', 'montoincobrable']
 };
+/* Columnas que Luis pidió ignorar aunque vengan: CARTERA (siempre A), PRECIO
+   (las monitoras digitan el precio) y ROTACION (mal calculada en el sistema) */
+const IGNORAR = new Set(['cartera', 'precio', 'rotacion']);
 
 /* Fecha de Excel/DBF → 'YYYY-MM-DD' (con la fecha local, sin corrimiento de zona) */
 function valor(v) {
@@ -49,17 +53,17 @@ function mapear(columnas, campos) {
 }
 
 export default function Cargas({ ctx }) {
+  const puedeClientes = ctx.tiene('carga_clientes') && ['supervisora', 'gerencia'].includes(ctx.yo.rol);
   const opciones = [
-    ctx.tiene('carga_clientes') && { id: 'clientes', label: 'Clientes (Excel diario)' },
-    ctx.tiene('carga_clientes') && { id: 'ventas', label: 'Ventas del período' },
+    puedeClientes && { id: 'clientes', label: 'Clientes (CLIENTE.DBF)' },
     ctx.tiene('aut_precio') && { id: 'precios', label: 'Precios de referencia' },
     { id: 'historial', label: 'Historial de cargas' }
   ].filter(Boolean);
   const [tab, setTab] = useState(opciones[0].id);
-  return html`<${Pagina} titulo="Cargar datos" texto="Nada se borra: los clientes que no vienen en el archivo se quedan con su historial.">
+  return html`<${Pagina} titulo="Cargar datos" texto="El dato del día reemplaza al anterior. Ningún cliente se borra: el que no viene en el archivo queda como estaba, con sus llamadas y solicitudes.">
+    ${ctx.tiene('carga_clientes') && !puedeClientes && html`<${Banner} tipo="warn">La tabla de clientes solo la cargan Supervisora o Gerencia.<//>`}
     <${Tabs} valor=${tab} onChange=${setTab} opciones=${opciones} />
     ${tab === 'clientes' && html`<${CargaClientes} />`}
-    ${tab === 'ventas' && html`<${CargaVentas} />`}
     ${tab === 'precios' && html`<${CargaPrecios} />`}
     ${tab === 'historial' && html`<${Historial} />`}
   <//>`;
@@ -82,16 +86,23 @@ function CargaClientes() {
   async function leer(f) {
     setRes(null);
     try {
-      const filas = await leerExcel(f);
+      const esDBF = /\.dbf$/i.test(f.name);
+      const lectura = esDBF ? await leerDBF(f) : { filas: await leerExcel(f), borrados: 0 };
+      const filas = lectura.filas;
       if (!filas.length) throw new Error('El archivo no tiene filas.');
-      const { mapa, ignoradas } = mapear(Object.keys(filas[0]), CAMPOS);
+      const columnas = Object.keys(filas[0]);
+      const { mapa, ignoradas } = mapear(columnas.filter((c) => !IGNORAR.has(norm(c))), CAMPOS);
       if (!mapa.codigo) throw new Error('No encontré la columna de código (CODCLT).');
+      if (!mapa.categoria) throw new Error('No encontré la columna de categoría (TIPOCLT).');
       const datos = filas.map((r) => {
         const o = {};
         Object.entries(mapa).forEach(([k, col]) => { o[k] = valor(r[col]); });
         return o;
       });
-      setPrev({ nombre: f.name, datos, mapa, ignoradas });
+      const porCat = {};
+      datos.forEach((d) => { const c = String(d.categoria || '(vacía)').toUpperCase(); porCat[c] = (porCat[c] || 0) + 1; });
+      setPrev({ nombre: f.name, datos, mapa, borrados: lectura.borrados, porCat,
+        ignoradas: ignoradas.concat(columnas.filter((c) => IGNORAR.has(norm(c)))) });
     } catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
   }
   async function cargar() {
@@ -103,14 +114,15 @@ function CargaClientes() {
   return html`
     ${res && html`<${Resumen} r=${res} />`}
     <${Card} titulo="Padrón de clientes">
-      ${!prev ? html`<${Archivo} onArchivo=${leer} texto="Suba el Excel diario de clientes" cols="CODCLT · NOMBRE · TIPOCLT · VENDEDOR · TELEF1 · SALFN · FULTCOMP · LIMCRED · …" />` : html`
+      ${!prev ? html`<${Archivo} onArchivo=${leer} texto="Suba CLIENTE.DBF del día" cols="CODCLT · NOMBRE · TIPOCLT · VENDEDOR (ruta) · TELEF1/2 · SALFN · LIMCRED · PLAZO · F_ULT_COMP · F_ULT_PAGO · PROMEDIO · QMES · QMAX — se ignoran CARTERA, PRECIO y ROTACION" />` : html`
         <div class="dl">
           <div><div class="k">Archivo</div><div class="v">${prev.nombre}</div></div>
-          <div><div class="k">Filas</div><div class="v mono">${prev.datos.length}</div></div>
+          <div><div class="k">Filas</div><div class="v mono">${prev.datos.length}${prev.borrados ? ' (+' + prev.borrados + ' borradas en el DBF, no se cargan)' : ''}</div></div>
+          <div><div class="k">Por categoría</div><div class="v small mono">${Object.entries(prev.porCat).map(([c, n]) => c + ': ' + n).join(' · ')}</div></div>
           <div><div class="k">Columnas reconocidas</div><div class="v small">${Object.entries(prev.mapa).map(([k, c]) => c + '→' + k).join(', ')}</div></div>
           <div><div class="k">Se ignoran</div><div class="v small">${prev.ignoradas.join(', ') || '—'}</div></div>
         </div>
-        <div class="hint">PNI y categorías desconocidas se omiten y se reportan. Un cliente que no viene no se toca.</div>
+        <div class="hint">Solo entran PN, TD y SD; el resto se omite y se reporta. Un cliente que no viene no se toca. La carga tarda unos segundos.</div>
         <div class="row" style="margin-top:14px"><${Btn} onClick=${cargar} disabled=${ocupado}>${ocupado ? 'Cargando…' : 'Cargar ' + prev.datos.length + ' filas'}<//>
           <${Btn} variant="ghost" onClick=${() => setPrev(null)}>Cancelar<//></div>`}
     <//>`;
@@ -132,48 +144,6 @@ function Resumen({ r }) {
   <//>`;
 }
 
-const CAMPOS_VENTAS = { codigo: ['codclt', 'codigo', 'cliente'], monto: ['monto', 'total', 'valor'], fecha: ['fechemisi', 'fecha', 'fechaemision'], eliminado: ['eliminado'] };
-
-function CargaVentas() {
-  const [tipo, setTipo] = useState('credito');
-  const [prev, setPrev] = useState(null);
-  const [res, setRes] = useState(null);
-  async function leer(f) {
-    setRes(null);
-    try {
-      const filas = await leerExcel(f);
-      if (!filas.length) throw new Error('El archivo no tiene filas.');
-      const { mapa } = mapear(Object.keys(filas[0]), CAMPOS_VENTAS);
-      if (!mapa.codigo || !mapa.monto) throw new Error('Necesito las columnas CODCLT y MONTO.');
-      let desde = '', hasta = '', eliminadas = 0;
-      const datos = [];
-      filas.forEach((r) => {
-        if (mapa.eliminado && /^(t|true|1|s|si)$/i.test(String(r[mapa.eliminado]).trim())) { eliminadas++; return; }
-        const fch = mapa.fecha ? valor(r[mapa.fecha]) : '';
-        if (fch.length === 10) { if (!desde || fch < desde) desde = fch; if (!hasta || fch > hasta) hasta = fch; }
-        datos.push({ codigo: valor(r[mapa.codigo]), monto: valor(r[mapa.monto]) });
-      });
-      setPrev({ nombre: f.name, datos, desde, hasta, eliminadas });
-    } catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
-  }
-  async function cargar() {
-    setRes(await accion(() => rpc('cargar_ventas', { p_tipo: tipo, p_archivo: prev.nombre, p_desde: prev.desde, p_hasta: prev.hasta, p_filas: prev.datos }), 'Ventas cargadas'));
-    setPrev(null);
-  }
-  return html`<${Card} titulo="Ventas del período" eyebrow="BASE PARA LA ROTACIÓN">
-    <p class="small muted" style="margin-bottom:12px">Rotación = (ventas al crédito + ventas de contado del último período) / saldo. Si recarga el mismo período y tipo, se reemplaza.</p>
-    ${res && html`<${Banner} tipo="ok" onClose=${() => setRes(null)}>Carga #${res.carga_id}: ${res.clientes} clientes con ventas.<//>`}
-    <${Campo} label="Tipo de ventas"><${Seg} opciones=${[{ v: 'credito', l: 'Al crédito' }, { v: 'contado', l: 'De contado' }]} valor=${tipo} onChange=${(v) => setTipo(v || 'credito')} /><//>
-    <div class="block">${!prev ? html`<${Archivo} onArchivo=${leer} texto="Suba el archivo de ventas" cols="CODCLT · MONTO · FECH_EMISI · ELIMINADO" />` : html`
-      <div class="grid">
-        <${Campo} label="Archivo"><div class="ro">${prev.nombre} · ${prev.datos.length} filas${prev.eliminadas ? ' · ' + prev.eliminadas + ' eliminadas ignoradas' : ''}</div><//>
-        <${Campo} label="Desde" req><input class="in" type="date" value=${prev.desde} onInput=${(e) => setPrev({ ...prev, desde: e.target.value })} /><//>
-        <${Campo} label="Hasta" req><input class="in" type="date" value=${prev.hasta} onInput=${(e) => setPrev({ ...prev, hasta: e.target.value })} /><//>
-      </div>
-      <div class="row" style="margin-top:14px"><${Btn} disabled=${!prev.desde || !prev.hasta} onClick=${cargar}>Cargar ventas ${tipo === 'credito' ? 'al crédito' : 'de contado'}<//>
-        <${Btn} variant="ghost" onClick=${() => setPrev(null)}>Cancelar<//></div>`}</div>
-  <//>`;
-}
 
 const CAMPOS_PRECIOS = { producto: ['producto', 'codigo', 'cdart', 'articulo'], precio: ['precio', 'valor'], categoria: ['categoria', 'tipoclt'], lista: ['lista', 'listaprecio'] };
 

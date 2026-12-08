@@ -81,14 +81,9 @@ function MetaHoy({ ctx }) {
 
 function Nueva({ ctx, abiertas }) {
   const [cli, setCli] = useState(null);
-  const [rot, setRot] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const rutas = useCarga(() => q(sb.from('monitora_rutas').select('ruta').eq('usuario_id', ctx.uid)), []);
   const misRutas = rutas.datos ? rutas.datos.map((r) => r.ruta) : [];
-  useEffect(() => {
-    setRot(null);
-    if (cli) rpc('rotacion_cliente', { p_codigo: cli.codigo }).then((r) => setRot(r && r[0])).catch(() => {});
-  }, [cli && cli.codigo]);
   const fuera = cli && misRutas.length > 0 && !misRutas.includes(cli.ruta);
   async function iniciar() {
     setOcupado(true);
@@ -106,7 +101,7 @@ function Nueva({ ctx, abiertas }) {
           <div><div class="k">Cliente</div><div class="v"><b>${cli.nombre}</b><div class="mono small">${cli.codigo}</div></div></div>
           <div><div class="k">Categoría · ruta</div><div class="v">${cli.categoria} · ${cli.ruta || '—'} ${fuera ? html`<${Chip} tono="amber">fuera de cartera<//>` : ''}</div></div>
           <div><div class="k">Saldo en sistema</div><div class="v mono">${dinero(cli.saldo_sistema)}</div></div>
-          <div><div class="k">Rotación</div><div class="v mono">${rot && rot.valor != null ? num(rot.valor) + ' (' + rot.origen + ')' : num(cli.rotacion)}</div></div>
+          <div><div class="k">Última compra</div><div class="v mono">${fecha(cli.ultima_compra)}</div></div>
         </div>
         ${fuera && html`<div class="hint warn">No es de sus rutas (${misRutas.join(', ')}). Puede registrarla; quedará marcada como fuera de cartera.</div>`}
         <div class="row" style="margin-top:16px">
@@ -253,7 +248,6 @@ function Formulario({ ctx, d }) {
     <div class="stats">
       <div class="stat"><div class="k">Tiempo de llamada</div><div class=${'reloj' + (seg < d.minimo ? ' corta' : '')}>${duracion(seg)}</div></div>
       <${StatC} k="Saldo en sistema" v=${dinero(cli.saldo_sistema)} />
-      <${StatC} k="Rotación" v=${num(cli.rotacion)} />
       <${StatC} k="Límite de crédito" v=${dinero(cli.limite_credito)} />
       <${StatC} k="Última compra" v=${fecha(cli.ultima_compra)} />
     </div>

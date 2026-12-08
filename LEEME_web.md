@@ -16,10 +16,10 @@ web/
 ├── modulos/
 │   ├── llamadas.js       registro de llamadas + asistente de nota + devueltas + meta del día
 │   ├── precios.js        solicitud, seguimiento ("cliente enterado") y autorización por producto
-│   ├── credito.js        solicitud (productos, fecha de salida, rotación) y autorización
+│   ├── credito.js        solicitud (productos, fecha de salida, saldo + compras 4 semanas → rotación) y autorización
 │   ├── verificacion.js   meta por monitora, filtros, nota vs autorizado, confirmar/devolver
 │   ├── bajas.js          aprobar/rechazar bajas, reactivar cliente, historial
-│   ├── cargas.js         Excel diario de clientes, ventas del período, precios de referencia
+│   ├── cargas.js         CLIENTE.DBF diario (solo Supervisora/Gerencia) y precios de referencia
 │   ├── exportar.js       Excel de varias hojas por rango de fechas
 │   ├── personal.js       reporte de acciones y catálogo de empleados
 │   ├── asignacion.js     matriz usuario × módulo, usuarios, rutas, parámetros, reglas de crédito
@@ -32,7 +32,7 @@ Cada opción del menú aparece solo si el usuario tiene el módulo. La seguridad
 
 ## Despliegue (en este orden)
 
-1. **Supabase → SQL Editor**: correr `esquema/01` … `05`, luego `08_parche_paso3.sql` y `09_permisos_tablas.sql`. El 09 es obligatorio en proyectos creados desde 2026: Supabase ya no da permisos por defecto sobre tablas nuevas y sin él todo responde "permission denied".
+1. **Supabase → SQL Editor**: correr `esquema/01` … `05`, luego `08_parche_paso3.sql`, `09_permisos_tablas.sql` y `10_parche_paso4.sql`. El 09 es obligatorio en proyectos creados desde 2026: Supabase ya no da permisos por defecto sobre tablas nuevas y sin él todo responde "permission denied".
 2. **Authentication → Providers → Email**: desactivar "Allow new users to sign up". Las cuentas solo las crea Gerencia.
 3. **Authentication → Users → Add user** (6 veces, con "Auto Confirm User"), con metadata `{"nombre":"Nuria"}`, `Jennifer`, `Diana`, `Karina`, `Gloria`, `Gerencia`. El nombre debe ser exacto.
 4. **SQL Editor**: correr `06_asignacion_usuarios.sql` y `07_seed_empleados.sql`.
@@ -40,7 +40,7 @@ Cada opción del menú aparece solo si el usuario tiene el módulo. La seguridad
 6. **GitHub**: subir el contenido de `web/` a un repositorio, Settings → Pages → rama `main`, carpeta raíz.
 7. **Authentication → URL Configuration**: poner la URL de GitHub Pages como Site URL.
 8. Entrar con Gerencia, ir a "Usuarios y módulos" → "Cartera (rutas)" y asignar rutas a cada monitora.
-9. Con Gloria, en "Cargar datos": subir el Excel diario de clientes y las ventas del período (crédito y contado) para que la rotación salga calculada.
+9. Con Gloria, en "Cargar datos": subir CLIENTE.DBF del día. Se repite cada día; el dato nuevo reemplaza al anterior.
 
 ## Pruebas que se corrieron (local, sin tocar Supabase real)
 
@@ -48,7 +48,7 @@ Cada opción del menú aparece solo si el usuario tiene el módulo. La seguridad
 - `web-pruebas/`: servidor local que imita Supabase (Auth + REST + RPC) sobre Postgres 16 con el esquema completo y datos demo, y pruebas en Chrome (Playwright) en `web-pruebas/e2e/`:
   - `recorrer.mjs`: abre las 14 pantallas y todas sus pestañas: 0 errores.
   - `t_negocio.mjs`: llamada → precio → crédito → Gloria aprueba/rechaza precios → Diana aprueba crédito → cliente enterado → Gloria devuelve llamada → Jennifer corrige → Gloria confirma. Gerencia no puede aprobar su propio crédito.
-  - `t_resto.mjs`: baja en llamada → aprobación → reactivación; carga de clientes, ventas y precios con Excel generado; exportación (6 hojas); acción de personal con hora y anulación.
+  - `t_resto.mjs`: baja en llamada → aprobación → reactivación; carga de clientes y precios con Excel generado; exportación (6 hojas); acción de personal con hora y anulación.
   - `t_admin.mjs`: asignar módulo, activar usuario, rutas, parámetros, regla de crédito, alias nuevo (sube versión), desactivar alias, equivalencia.
   - `t_prohibido.mjs`: rutas sin permiso redirigen; intentos por API (asignarse módulo, crear alias, cambiarse rol) los rechaza RLS.
 
@@ -60,26 +60,38 @@ Para repetirlas: `sh web-pruebas/preparar_demo.sh`, luego `DEPS=… node web-pru
 - SheetJS: `index.html` busca primero `vendor/xlsx.full.min.js` y, si no está, usa el CDN oficial. Falta poner ese archivo (0.20.3 oficial, https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js); mientras tanto depende del CDN. No usar el 0.18.5 de la 4.3: tiene fallas de seguridad conocidas.
 - Desde aquí no se puede abrir supabase.co (red bloqueada): en el proyecto real se probó por SQL con la identidad de cada usuaria (RLS, triggers, RPC), pero el inicio de sesión y las pantallas contra Supabase real solo se prueban con el recorrido de 30 minutos.
 
+- Carga de CLIENTE.DBF: en local tarda ~3 s (1.1 s dentro de Postgres) para 3,676 clientes y ~1.4 MB. Supabase corta a los 8 s las consultas de usuarios autenticados; en el plan gratuito no se ha medido. Si un día da "statement timeout", se parte la carga en lotes.
+
 ## Proyecto de pruebas montado (2026-12-07)
 
 - Proyecto Supabase **distharsa-monitoreo** (organización Distharsa). No es producción.
-- Esquema 01–05, 08 y 09 aplicado; verificado contra el local: mismas 36 tablas, 10 vistas, 89 políticas y funciones idénticas.
+- Esquema 01–05, 08 y 09 aplicado (10 pendiente: ver abajo); verificado contra el local: mismas 36 tablas, 10 vistas, 89 políticas y funciones idénticas.
 - 6 cuentas activas con su matriz de módulos y 38 empleados. Correos `nombre@monitoreo.test`; contraseñas en `despliegue-pruebas/CUENTAS_PRUEBA.txt` (no en el chat).
 - `config.js` ya apunta a este proyecto con la publishable key.
-- La base está **sin clientes**: el paso 1 del recorrido los carga con los Excel de `despliegue-pruebas/excel-demo/`.
+- La base está **sin clientes**: el paso 1 del recorrido los carga con CLIENTE.DBF.
+
+## Paso 4 (2026-12-08): CLIENTE.DBF y rotación digitada
+
+- **Carga diaria**: Gloria (o Gerencia) sube `CLIENTE.DBF` en Cargar datos. Se lee en el navegador (dBASE III, CP850, se saltan registros borrados `*`, bytes de relleno NUL se limpian) y viaja una sola llamada `cargar_clientes`. Upsert por CODCLT: el dato del día pisa al anterior; no hay historial diario; ningún cliente se borra. Un cliente con baja aprobada sigue de baja aunque venga en el DBF.
+- **Mapeo**: CODCLT→código, NOMBRE, ESTABLECI, TIPOCLT→categoría (solo PN/TD/SD; el resto se omite y se reporta), VENDEDOR→ruta, TELEF1/2, SALFN→saldo del sistema, LIMCRED, PLAZO, DIACOBRO, F_ULT_COMP, F_ULT_PAGO, PROMEDIO, QMES, QMAX, dirección/municipio/departamento. **Ignoradas**: CARTERA, PRECIO, ROTACION (también en el servidor, aunque alguien las mande).
+- **Quién**: módulo `carga_clientes` **y** rol supervisora o gerencia. Una monitora con el módulo ve un aviso y la RPC la rechaza.
+- **Ventas**: se quitó la pestaña de ventas; ya no se usa para la rotación.
+- **Crédito**: la monitora digita saldo actual y compras de las últimas 4 semanas (ambos obligatorios). Rotación = compras ÷ saldo, la calcula el servidor (trigger) y nadie la edita; saldo 0 → "sin saldo". No se compara contra SALFN.
+- **Rutas**: `monitora_rutas` debe usar los códigos de VENDEDOR (`100`, `097`, `005`…), no R01/R02.
+- **SQL**: `esquema/10_parche_paso4.sql` (copia para pegar en `despliegue-pruebas/10_parche_paso4.sql`). 91 pruebas SQL.
 
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
 
-1. **Gloria · Cargar datos (5 min).** Pestaña "Clientes": subir `1_clientes_demo.xlsx` → Cargar. Esperado: 48 nuevos, 1 omitido (el PNI). Pestaña "Ventas": subir `2_ventas_credito_noviembre.xlsx` → Cargar ventas al crédito. Pestaña "Precios": subir `3_precios_referencia.xlsx` → Cargar precios.
-2. **Gerencia · Usuarios y módulos (3 min).** Pestaña "Cartera (rutas)": Jennifer → R01, Nuria → R02. Revisar la matriz: Gerencia no puede quitarse "Usuarios y módulos".
-3. **Jennifer · Llamada (5 min).** Llamadas → buscar un cliente de R01 → Iniciar llamada → "Cliente" → nota: `3 qq ss a molsa a 29.50, famosa 2 qq; ab $50 c/15d` → bloques Atención y Cobro → revisar lo ámbar → marcar "Solicitud de precio" y "Solicitud de crédito" → Autorizar y cerrar. Completar la solicitud de precio (forma de pago, precio solicitado) y luego la de crédito (fecha de salida, monto 1500, justificación).
+1. **Gloria · Cargar datos (5 min).** Pestaña "Clientes (CLIENTE.DBF)": subir CLIENTE.DBF → revisar la vista previa (3,676 filas: PN 2,754 · TD 572 · SD 350; CARTERA, PRECIO y ROTACION en "Se ignoran") → Cargar. Anotar cuántos segundos tarda. Subirlo otra vez: debe decir 0 nuevos y 3,676 sin cambio. Pestaña "Precios": subir `3_precios_referencia.xlsx` → Cargar precios.
+2. **Gerencia · Usuarios y módulos (3 min).** Pestaña "Cartera (rutas)": usar los códigos de VENDEDOR del DBF, p. ej. Jennifer → 100, Nuria → 097. Revisar la matriz: Gerencia no puede quitarse "Usuarios y módulos".
+3. **Jennifer · Llamada (5 min).** Llamadas → buscar un cliente de la ruta 100 → Iniciar llamada → "Cliente" → nota: `3 qq ss a molsa a 29.50, famosa 2 qq; ab $50 c/15d` → bloques Atención y Cobro → revisar lo ámbar → marcar "Solicitud de precio" y "Solicitud de crédito" → Autorizar y cerrar. Completar la solicitud de precio (forma de pago, precio solicitado) y luego la de crédito: saldo actual y compras de las últimas 4 semanas (probar saldo 0: debe decir "sin saldo"; luego 1000 y 1100: rotación 1.1), fecha de salida, monto 1500, justificación.
 4. **Gloria · Autorizar precios (3 min).** Aprobar un producto con precio, rechazar otro con motivo. Comprobar que no puede tocar nada que ella haya pedido.
 5. **Diana · Autorizar crédito (2 min).** Aprobar con monto 1200, instancia DCC.
 6. **Jennifer · Seguimiento (2 min).** Solicitud de precio → Seguimiento → "Cliente enterado". Solicitud de crédito → Mis solicitudes: debe decir aprobada.
 7. **Gloria · Verificación (4 min).** Ver la llamada → Devolver con motivo. **Jennifer** → Llamadas → Devueltas → abrir → "Corregir y reenviar" (no debe volver a abrir precio ni crédito). **Gloria** → Confirmar.
-8. **Nuria · Baja (2 min).** Llamada a un cliente de R02 → marcar "Baja de cliente" con motivo → cerrar. **Gloria** → Bajas → Aprobar; pestaña Reactivar → reactivarlo con motivo.
+8. **Nuria · Baja (2 min).** Llamada a un cliente de la ruta 097 → marcar "Baja de cliente" con motivo → cerrar. **Gloria** → Bajas → Aprobar; pestaña Reactivar → reactivarlo con motivo.
 9. **Karina · Personal (2 min).** Reporte de personal → Llegada tarde (exige hora) → registrar: sale el N° 1. **Gloria** → Empleados → Acciones → Anular con motivo.
 10. **Gloria · Exportar (1 min).** Rango de hoy → Descargar Excel: 6 hojas.
 11. **Gerencia · Diccionario (1 min).** Probar una nota en "Probar una nota"; revisar "Conflictos".
