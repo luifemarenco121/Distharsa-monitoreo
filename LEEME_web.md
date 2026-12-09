@@ -80,6 +80,17 @@ Para repetirlas: `sh web-pruebas/preparar_demo.sh`, luego `DEPS=… node web-pru
 - **Rutas**: `monitora_rutas` debe usar los códigos de VENDEDOR (`100`, `097`, `005`…), no R01/R02.
 - **SQL**: `esquema/10_parche_paso4.sql` (copia para pegar en `despliegue-pruebas/10_parche_paso4.sql`). 91 pruebas SQL.
 
+## Paso 5 (2026-12-08): llamada manual y cambios aprobados en la demo
+SQL a pegar en el SQL Editor, en orden: `11_parche_llamada_manual.sql` y luego `12_parche_monto_credito.sql`.
+- Llamadas 100% manual: sin bot ni reloj. Orden: contacto y gestión → lo que nos compra (o "No nos compra nada") → competencia → una sola "Notas de la llamada" → acciones después de cerrar.
+- Recordar usuario en el login ("Entrar como…", "No soy yo"); menú lateral con Cambiar usuario y Cerrar sesión.
+- Montos con NumIn: se puede teclear "18." y seguir; acepta coma o punto.
+- Sol. de precio sin "¿acepta prueba?" y sin unidad. Unidades quitadas de llamadas, verificación y exportación.
+- Sol. de crédito sin límite actual ni días de mora. Monto = suma de cantidad × precio de los productos: lo muestra la pantalla y lo impone el servidor (trigger del 12); la monitora no lo digita.
+- Buscadores: clientes por código o nombre desde la primera letra; empleados con buscador que filtra mientras se escribe.
+- Hora en reporte de personal: hora y minutos en listas, AM/PM con botones (se guarda en 24 h).
+- Pruebas: 106 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

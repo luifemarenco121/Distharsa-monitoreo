@@ -4,7 +4,7 @@
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion,
   BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, FRECUENCIAS, ETIQUETA_FREC, ModalTexto
-} from '../ui.js';
+, NumIn } from '../ui.js';
 import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
 
 const PAGO = ['Contado', 'Crédito', 'Mixto', 'No dijo'];
@@ -112,12 +112,11 @@ function Form({ ctx, d }) {
               <${SelProducto} valor=${f.producto} productos=${d.productos} onChange=${(v) => setF(f._id, { producto: v || '' })} /><//>
             <${Campo} label="Le compra a" req><select class="in" value=${f.competidor} onChange=${(e) => setF(f._id, { competidor: e.target.value })}>
               <option value="">—</option>${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => html`<option value=${a.codigo}>${a.codigo}</option>`)}</select><//>
-            <${Campo} label="Precio competencia" req><input class="in mono" type="number" step="0.01" value=${f.precio_competencia ?? ''} onInput=${(e) => setF(f._id, { precio_competencia: aNum(e.target.value) })} /><//>
-            <${Campo} label="Nuestro precio actual" hint=${f.fuente}><input class="in mono" type="number" step="0.01" value=${f.precio_actual ?? ''} onInput=${(e) => setF(f._id, { precio_actual: aNum(e.target.value) })} /><//>
+            <${Campo} label="Precio competencia" req><${NumIn} cls="in mono" valor=${f.precio_competencia ?? ''} onNum=${(n) => setF(f._id, { precio_competencia: n })} /><//>
+            <${Campo} label="Nuestro precio actual" hint=${f.fuente}><${NumIn} cls="in mono" valor=${f.precio_actual ?? ''} onNum=${(n) => setF(f._id, { precio_actual: n })} /><//>
             <${Campo} label="Diferencia"><div class=${'ro dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : (dif > 0 ? '+' : '') + dinero(dif) + ' (' + num(pct, 1) + '%)'}</div><//>
-            <${Campo} label="Precio solicitado"><input class="in mono" type="number" step="0.01" value=${f.precio_solicitado ?? ''} onInput=${(e) => setF(f._id, { precio_solicitado: aNum(e.target.value) })} /><//>
-            <${Campo} label="Cantidad"><input class="in mono" type="number" step="0.01" value=${f.cantidad ?? ''} onInput=${(e) => setF(f._id, { cantidad: aNum(e.target.value) })} /><//>
-            <${Campo} label="Unidad"><select class="in" value=${f.unidad} onChange=${(e) => setF(f._id, { unidad: e.target.value })}><option value="">—</option>${UNIDADES.map((u) => html`<option value=${u}>${u}</option>`)}</select><//>
+            <${Campo} label="Precio solicitado"><${NumIn} cls="in mono" valor=${f.precio_solicitado ?? ''} onNum=${(n) => setF(f._id, { precio_solicitado: n })} /><//>
+            <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${f.cantidad ?? ''} onNum=${(n) => setF(f._id, { cantidad: n })} /><//>
             <${Campo} label="Frecuencia"><select class="in" value=${f.frecuencia} onChange=${(e) => setF(f._id, { frecuencia: e.target.value })}><option value="">—</option>${FRECUENCIAS.map((x) => html`<option value=${x}>${ETIQUETA_FREC[x]}</option>`)}</select><//>
           </div>
         </div>`;
@@ -126,7 +125,6 @@ function Form({ ctx, d }) {
     <${Card} titulo="Condiciones">
       <div class="grid">
         <${Campo} label="¿Ya nos ha comprado?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.ha_comprado} onChange=${(v) => setCab({ ...cab, ha_comprado: v })} /><//>
-        <${Campo} label="¿Acepta prueba?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.prueba} onChange=${(v) => setCab({ ...cab, prueba: v })} /><//>
         <${Campo} label="¿Presta factura de la competencia?"><${Seg} opciones=${['Sí', 'No']} valor=${cab.prestara_factura} onChange=${(v) => setCab({ ...cab, prestara_factura: v })} /><//>
         <${Campo} label="Forma de pago" req><${Seg} opciones=${PAGO} valor=${cab.forma_pago} onChange=${(v) => setCab({ ...cab, forma_pago: v })} mal=${!cab.forma_pago} /><//>
         <${Campo} cls="full" label="Información adicional"><textarea class="in" rows="2" value=${cab.info_adicional} onInput=${(e) => setCab({ ...cab, info_adicional: e.target.value })}></textarea><//>
@@ -197,7 +195,7 @@ function Grupo({ g, ctx, pendientes, onListo }) {
   return html`<div class="rev"><div class="rev-head">
       <div><div class="who">${s.cliente_nombre} ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
         <div class="meta">${s.cliente} · ${s.categoria} · lista ${s.lista_precio || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)}<br/>
-          Ya compró: ${s.ha_comprado || '—'} · Prueba: ${s.prueba || '—'} · Presta factura: ${s.prestara_factura || '—'} · Pago: ${s.forma_pago || '—'}</div></div>
+          Ya compró: ${s.ha_comprado || '—'} · Presta factura: ${s.prestara_factura || '—'} · Pago: ${s.forma_pago || '—'}</div></div>
       ${propia && pendientes && html`<div class="propia">Usted la originó: no puede autorizarla</div>`}
     </div>
     ${s.info_adicional && html`<div class="rev-nota">${s.info_adicional}</div>`}
@@ -224,14 +222,14 @@ function FilaAut({ i, ctx, propia, pendientes, onListo }) {
     <td>${i.competidor || i.competidor_otro || '—'}<div class="sub">${dinero(i.precio_competencia)}</div></td>
     <td class="num">${dinero(i.precio_actual)}</td>
     <td class=${'num dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : dinero(dif)}</td>
-    <td class="num">${dinero(i.precio_solicitado)}</td><td class="mono">${num(i.cantidad)} ${i.unidad || ''}</td>`;
+    <td class="num">${dinero(i.precio_solicitado)}</td><td class="mono">${num(i.cantidad)}</td>`;
   if (!pendientes) {
     return html`<tr>${prod}<td><${Chip} tono=${TONO[i.estado]}>${i.estado}<//> ${i.estado === 'aprobada' ? dinero(i.precio_autorizado) : ''}
       <div class="sub">${i.resuelto_por_nombre} · ${i.referencia_autorizacion || ''} · ${fechaHora(i.resuelto_en)}${i.comentario ? ' · ' + i.comentario : ''}</div></td></tr>`;
   }
   return html`<tr>${prod}<td>
     <div class="row">
-      <input class="in mono" style="width:100px" type="number" step="0.01" value=${precio ?? ''} disabled=${propia} onInput=${(e) => setPrecio(aNum(e.target.value))} title="Precio autorizado" />
+      <${NumIn} cls="in mono" style="width:100px" valor=${precio ?? ''} disabled=${propia} onNum=${(n) => setPrecio(n)} title="Precio autorizado" />
       <select class="in" style="width:120px" value=${ref} disabled=${propia} onChange=${(e) => setRef(e.target.value)}>
         ${[...new Set([ref, 'GTS1', 'Gerencia', ctx.yo.nombre])].map((x) => html`<option value=${x}>${x}</option>`)}</select>
       <input class="in" style="width:160px" placeholder="Comentario" value=${coment} disabled=${propia} onInput=${(e) => setComent(e.target.value)} />

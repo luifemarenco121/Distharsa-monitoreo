@@ -35,24 +35,41 @@ export function navegar(id, params) {
   location.hash = '#/' + id + qs;
 }
 
+/* Usuario recordado en este navegador: solo correo y nombre, nunca la contraseña */
+const CLAVE_RECUERDO = 'distharsa-ultimo-usuario';
+export function recordado() { try { return JSON.parse(localStorage.getItem(CLAVE_RECUERDO) || 'null'); } catch (e) { return null; } }
+export function recordar(email, nombre) { try { localStorage.setItem(CLAVE_RECUERDO, JSON.stringify({ email, nombre })); } catch (e) { /* modo privado */ } }
+export function olvidar() { try { localStorage.removeItem(CLAVE_RECUERDO); } catch (e) { /* modo privado */ } }
+
 function Login({ onEntrar }) {
-  const [email, setEmail] = useState('');
+  const [rec, setRec] = useState(recordado());
+  const [email, setEmail] = useState(rec ? rec.email : '');
   const [clave, setClave] = useState('');
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
   async function entrar(e) {
     e.preventDefault();
     setOcupado(true); setError('');
-    const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password: clave });
+    const correo = email.trim().toLowerCase();
+    const { error } = await sb.auth.signInWithPassword({ email: correo, password: clave });
     setOcupado(false);
-    if (error) setError(mensajeError(error)); else onEntrar();
+    if (error) { setError(mensajeError(error)); return; }
+    recordar(correo, rec && rec.email === correo ? rec.nombre : '');
+    onEntrar();
   }
+  function otro() { olvidar(); setRec(null); setEmail(''); setClave(''); setError(''); }
   return html`<div class="login"><form class="caja" onSubmit=${entrar}>
     <header><div class="kicker">DISTHARSA</div><h1>Monitoreo comercial</h1></header>
     <div class="body">
       ${error && html`<${Banner} tipo="error">${error}<//>`}
-      <${Campo} label="Correo"><input class="in" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.target.value)} required /><//>
-      <${Campo} label="Contraseña"><input class="in" type="password" autocomplete="current-password" value=${clave} onInput=${(e) => setClave(e.target.value)} required /><//>
+      ${rec ? html`<div class="recordado">
+          <div class="k">Entrar como</div>
+          <div class="n">${rec.nombre || rec.email}</div>
+          ${rec.nombre && html`<div class="e mono">${rec.email}</div>`}
+          <button type="button" class="link" onClick=${otro}>No soy yo · cambiar usuario</button>
+        </div>`
+      : html`<${Campo} label="Correo"><input class="in" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.target.value)} required /><//>`}
+      <${Campo} label="Contraseña"><input class="in" type="password" autocomplete="current-password" value=${clave} onInput=${(e) => setClave(e.target.value)} required autoFocus=${!!rec} /><//>
       <button class="btn primary" type="submit" disabled=${ocupado}>${ocupado ? 'Entrando…' : 'Entrar'}</button>
     </div>
   </form></div>`;
@@ -62,7 +79,7 @@ function Aviso({ titulo, texto, onSalir }) {
   return html`<div class="aviso"><h2>${titulo}</h2><p>${texto}</p><${Btn} variant="ghost" onClick=${onSalir}>Cerrar sesión<//></div>`;
 }
 
-function Shell({ ses, onSalir }) {
+function Shell({ ses, onSalir, onCambiar }) {
   const [ruta, setRuta] = useState(leerRuta());
   const [Comp, setComp] = useState(null);
   const [errorMod, setErrorMod] = useState('');
@@ -97,14 +114,14 @@ function Shell({ ses, onSalir }) {
       <div class="side-foot">
         <div class="quien">${ses.perfil.nombre}</div>
         <div class="rol">${ROL[ses.perfil.rol] || ses.perfil.rol}${ses.perfil.etiqueta_autorizacion ? ' · ' + ses.perfil.etiqueta_autorizacion : ''}</div>
-        <button onClick=${onSalir}>Cerrar sesión</button>
+        <div class="row" style="gap:14px"><button onClick=${onCambiar}>Cambiar usuario</button><button onClick=${onSalir}>Cerrar sesión</button></div>
       </div>
     </aside>
     <main class="main">
       <div class="mobile-nav">
         <div class="row" style="justify-content:space-between;color:#fff">
           <b style="font-family:var(--display)">DISTHARSA · ${ses.perfil.nombre}</b>
-          <button style="color:#B9C7D4;font-size:12px" onClick=${onSalir}>Salir</button>
+          <span><button style="color:#B9C7D4;font-size:12px;margin-right:12px" onClick=${onCambiar}>Cambiar usuario</button><button style="color:#B9C7D4;font-size:12px" onClick=${onSalir}>Salir</button></span>
         </div>
         <div class="tabs">${items.map((m) => html`<button class=${actual && actual.id === m.id ? 'on' : ''} onClick=${() => navegar(m.id)}>${m.label}</button>`)}</div>
       </div>
@@ -127,7 +144,10 @@ function App() {
     const { data } = sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') setSes(null); });
     return () => data.subscription.unsubscribe();
   }, []);
+  // Cerrar sesión deja recordado el usuario (solo pide contraseña); Cambiar usuario lo olvida.
   async function salir() { await sb.auth.signOut(); setSes(null); location.hash = ''; }
+  async function cambiar() { olvidar(); await salir(); }
+  useEffect(() => { if (ses && ses.perfil) recordar(ses.email, ses.perfil.nombre); }, [ses]);
 
   if (ses === undefined) return html`<div class="cargando">Cargando…</div>`;
   if (!ses) return html`<div>${error && html`<div class="wrap"><${Banner} tipo="error">${error}<//></div>`}<${Login} onEntrar=${refrescar} /></div>`;
@@ -139,7 +159,7 @@ function App() {
     return html`<${Aviso} titulo="Sin módulos asignados" onSalir=${salir}
       texto=${`Hola, ${ses.perfil.nombre}. Su cuenta está activa pero no tiene módulos asignados. Pida a Gerencia que le asigne los que necesita.`} />`;
   }
-  return html`<${Shell} ses=${ses} onSalir=${salir} />`;
+  return html`<${Shell} ses=${ses} onSalir=${salir} onCambiar=${cambiar} />`;
 }
 
 render(html`<${App} />`, document.getElementById('app'));

@@ -26,17 +26,17 @@ export default function Exportar() {
           Fecha: x.fecha, Inicio: hora(x.inicio), 'Duración (s)': x.duracion_seg, Monitora: x.monitora_nombre, Código: x.cliente, Cliente: x.cliente_nombre,
           Categoría: x.categoria, Ruta: x.ruta, 'Fuera de cartera': x.fuera_de_cartera ? 'Sí' : 'No', Atendió: x.quien_atendio, Teléfono: x.telefono_contacto,
           Bloques: ((x.datos_autorizados && x.datos_autorizados.bloques) || []).map((b) => b.tipo + (b.detalle ? ': ' + b.detalle : '')).join(', '),
-          'Nota original': x.nota_original, 'Verificó': x.revisado_por_nombre, 'Verificada': x.revisado_en ? fecha(x.revisado_en) + ' ' + hora(x.revisado_en) : '',
-          'Veces devuelta': x.veces_devuelta, 'Parser': x.parser_version, 'Diccionario v': x.dic_version
+          'Nota libre': x.nota_original, 'Comentarios del cliente': x.comentarios_cliente, 'No nos compra nada': x.no_nos_compra ? 'Sí' : '', 'Verificó': x.revisado_por_nombre, 'Verificada': x.revisado_en ? fecha(x.revisado_en) + ' ' + hora(x.revisado_en) : '',
+          'Veces devuelta': x.veces_devuelta
         }));
       }
       if (hojas.consumo) {
         const l = await todas(() => sb.from('v_consumo').select('*').gte('fecha', desde).lte('fecha', hasta).order('fecha'));
         libro['Consumo'] = l.map((x) => ({
           Fecha: x.fecha, Monitora: x.monitora_nombre, Código: x.cliente, Cliente: x.cliente_nombre, Revisión: x.revision,
-          Producto: x.producto, 'Marca competencia': x.marca_competencia, 'Le compra a': x.proveedor, '¿Nos compra?': x.nos_compra === null ? '' : x.nos_compra ? 'Sí' : 'No',
-          Cantidad: x.cantidad, Unidad: x.unidad, Frecuencia: ETIQUETA_FREC[(x.frecuencia || '').split(':')[0]] || x.frecuencia, Precio: x.precio,
-          'No consume': x.no_consume ? 'Sí' : '', Texto: x.texto_original
+          Producto: x.producto, 'Marca competencia': x.marca_competencia || x.marca_otra, 'Le compra a': x.proveedor || x.proveedor_otro, '¿Nos compra?': x.nos_compra === null ? '' : x.nos_compra ? 'Sí' : 'No',
+          Cantidad: x.cantidad, Frecuencia: ETIQUETA_FREC[(x.frecuencia || '').split(':')[0]] || x.frecuencia, Precio: x.precio,
+          'No consume': x.no_consume ? 'Sí' : ''
         }));
       }
       if (hojas.precios) {
@@ -44,7 +44,7 @@ export default function Exportar() {
         libro['Solicitudes de precio'] = l.map((x) => ({
           Solicitud: x.solicitud_id, Fecha: fecha(x.creado_en), Solicitó: x.solicitante_nombre, Código: x.cliente, Cliente: x.cliente_nombre, Urgente: x.urgente ? 'Sí' : '',
           Producto: x.producto, 'Marca competencia': x.marca_competencia, Competidor: x.competidor, 'Precio competencia': x.precio_competencia,
-          'Precio actual': x.precio_actual, 'Precio solicitado': x.precio_solicitado, Cantidad: x.cantidad, Unidad: x.unidad, 'Forma de pago': x.forma_pago,
+          'Precio actual': x.precio_actual, 'Precio solicitado': x.precio_solicitado, Cantidad: x.cantidad, 'Forma de pago': x.forma_pago,
           Estado: x.estado, 'Precio autorizado': x.precio_autorizado, Resolvió: x.resuelto_por_nombre, Referencia: x.referencia_autorizacion,
           Resuelto: x.resuelto_en ? fecha(x.resuelto_en) : '', Comentario: x.comentario, 'Cliente enterado': x.cliente_enterado_en ? fecha(x.cliente_enterado_en) : ''
         }));
@@ -53,9 +53,9 @@ export default function Exportar() {
         const l = await todas(() => sb.from('v_creditos').select('*').gte('creado_en', ini(desde)).lt('creado_en', fin(hasta)).order('creado_en'));
         libro['Créditos'] = l.map((x) => ({
           Id: x.id, Fecha: fecha(x.creado_en), Solicitó: x.solicitante_nombre, Código: x.cliente, Cliente: x.cliente_nombre,
-          Productos: (x.productos_solicitados || []).map((p) => p.producto + (p.cantidad ? ' x' + p.cantidad : '') + (p.unidad ? ' ' + p.unidad : '')).join(', '),
-          'Sale el pedido': x.fecha_salida_pedido, 'Monto solicitado': x.monto_solicitado, 'Plazo (días)': x.plazo_dias, Saldo: x.saldo_actual,
-          'Límite': x.limite_actual, 'Días mora': x.dias_mora, 'Compras 4 semanas': x.compras_4_semanas, Rotación: x.rotacion, 'Origen rotación': x.rotacion_origen, Justificación: x.justificacion,
+          Productos: (x.productos_solicitados || []).map((p) => p.producto + (p.cantidad ? ' x' + p.cantidad : '') + (p.precio ? ' a $' + p.precio : '')).join(', '),
+          'Sale el pedido': x.fecha_salida_pedido, 'Monto solicitado (cant × precio)': x.monto_solicitado, 'Plazo (días)': x.plazo_dias, Saldo: x.saldo_actual,
+          'Compras 4 semanas': x.compras_4_semanas, Rotación: x.rotacion, 'Origen rotación': x.rotacion_origen, Justificación: x.justificacion,
           Estado: x.estado, 'Monto autorizado': x.monto_autorizado, Resolvió: x.resuelto_por_nombre, Instancia: x.instancia, Observaciones: x.observaciones
         }));
       }
@@ -73,7 +73,7 @@ export default function Exportar() {
           Detalle: x.detalle, Reportó: x.reportado_por_nombre, Anulada: x.anulada ? 'Sí' : '', 'Motivo anulación': x.motivo_anulacion
         }));
       }
-      descargarExcel(`distharsa_monitoreo_${desde}_a_${hasta}.xlsx`, libro);
+      await descargarExcel(`distharsa_monitoreo_${desde}_a_${hasta}.xlsx`, libro);
       setRes(Object.entries(libro).map(([k, v]) => k + ': ' + v.length).join(' · '));
     } catch (e) {
       accion(() => Promise.reject(e)).catch(() => {});

@@ -1,30 +1,20 @@
-// Módulo LLAMADAS: buscar cliente → Iniciar llamada (el servidor marca la hora) →
-// nota libre + ficha del bot → "Autorizar y cerrar llamada" (RPC guardar_llamada).
+// Módulo LLAMADAS (paso 5: 100 % manual, sin bot): buscar cliente → Iniciar llamada →
+// contacto y gestión · nota libre · comentarios del cliente · lo que nos compra ·
+// a quién le compra → "Cerrar llamada" (RPC guardar_llamada).
+// La hora de inicio y de cierre la sigue poniendo el servidor, pero no se muestra aquí:
+// la usa la verificación de la supervisora.
 // También: llamadas en curso, devueltas por la supervisora y avance del día.
 import {
-  html, useState, useEffect, useMemo, useRef, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
-  Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, duracion, aNum,
-  UNIDADES, FRECUENCIAS, ETIQUETA_FREC
-} from '../ui.js';
-import { sb, q, rpc, diccionario, catalogo, parametro, hoyISO } from '../supabase-client.js';
+  html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
+  Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES
+, NumIn } from '../ui.js';
+import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
 let idLocal = 0;
-const nuevoId = () => 'l' + (++idLocal);
-
-/* Línea del bot → línea editable */
-function desdeBot(l) {
-  return {
-    _id: nuevoId(), texto_original: l.texto_original, producto: l.producto, marca_competencia: l.marca_competencia,
-    candidatos: l.candidatos || [], equivalentes: l.equivalentes || [], proveedor: l.proveedor,
-    nos_compra: l.nos_compra, cantidad: l.cantidad, unidad: l.unidad, frecuencia: l.frecuencia, dia: l.dia,
-    precio: l.precio, no_consume: !!l.no_consume, confirmar: !!l.confirmar, alertas: l.alertas || [],
-    revisada: false, origen: 'bot'
-  };
-}
-const lineaVacia = () => ({ _id: nuevoId(), texto_original: '', producto: null, marca_competencia: null, candidatos: [],
-  equivalentes: [], proveedor: null, nos_compra: null, cantidad: null, unidad: null, frecuencia: null, dia: null,
-  precio: null, no_consume: false, confirmar: false, alertas: [], revisada: false, origen: 'manual' });
+const nuevoId = () => 'f' + (++idLocal);
+const filaNos = () => ({ _id: nuevoId(), producto: null, cantidad: null, unidad: null, precio: null });
+const filaComp = () => ({ _id: nuevoId(), proveedor: '', proveedor_otro: '', que: '', que_otro: '', cantidad: null, unidad: null, precio: null });
 
 export default function Llamadas({ ctx }) {
   const { params, navegar } = ctx;
@@ -36,7 +26,7 @@ export default function Llamadas({ ctx }) {
     .eq('monitora_id', ctx.uid).eq('revision', 'devuelta').order('revisado_en', { ascending: false })), []);
   const nA = abiertas.datos ? abiertas.datos.length : 0, nD = devueltas.datos ? devueltas.datos.length : 0;
   const ir = (t) => navegar('llamadas', { tab: t });
-  return html`<${Pagina} titulo="Llamadas" texto="Registro de llamadas de monitoreo. La hora de inicio y de cierre la pone el servidor.">
+  return html`<${Pagina} titulo="Llamadas" texto="Registro manual de llamadas de monitoreo.">
     <${MetaHoy} ctx=${ctx} />
     <${Tabs} valor=${tab} onChange=${ir} opciones=${[
       { id: 'nueva', label: 'Nueva llamada' },
@@ -75,7 +65,7 @@ function MetaHoy({ ctx }) {
   return html`<div class="card"><div class="body"><div class="metabar"><div class="m">
     <b>Meta de hoy</b><div class="barra"><i class=${pct < 100 ? 'baja' : ''} style=${'width:' + pct + '%'}></i></div>
     <div class="n">${d.cerradas} / ${d.meta}</div></div></div>
-    ${(d.cortas > 0 || d.devueltas > 0) && html`<div class="hint">${d.cortas ? d.cortas + ' llamada(s) corta(s). ' : ''}${d.devueltas ? d.devueltas + ' devuelta(s).' : ''}</div>`}
+    ${d.devueltas > 0 && html`<div class="hint">${d.devueltas} devuelta(s) por corregir.</div>`}
   </div></div>`;
 }
 
@@ -114,30 +104,30 @@ function Nueva({ ctx, abiertas }) {
 
 function MisLlamadas({ ctx }) {
   const [dia, setDia] = useState(hoyISO());
-  const c = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, estado, inicio, duracion_seg, revision, fuera_de_cartera, quien_atendio')
+  const c = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, estado, inicio, revision, fuera_de_cartera, quien_atendio')
     .eq('monitora_id', ctx.uid).eq('fecha', dia).order('inicio', { ascending: false })), [dia]);
   return html`<${Card} titulo="Mis llamadas" acciones=${html`<input class="in" type="date" value=${dia} onChange=${(e) => setDia(e.target.value)} />`} flush>
     <${Estado} c=${c}>${(l) => !l.length ? html`<${Vacio} titulo="Sin llamadas ese día" />` : html`<div class="scroll"><table>
-      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió</th><th>Duración</th><th>Estado</th><th>Revisión</th></tr></thead>
+      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió</th><th>Estado</th><th>Revisión</th></tr></thead>
       <tbody>${l.map((x) => html`<tr>
         <td class="mono">${hora(x.inicio)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}${x.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
-        <td>${x.quien_atendio || '—'}</td><td class="mono">${duracion(x.duracion_seg)}</td>
+        <td>${x.quien_atendio || '—'}</td>
         <td>${x.estado === 'abierta' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Continuar<//>` : 'Cerrada'}</td>
         <td><${Chip} tono=${{ confirmada: 'teal', devuelta: 'red', pendiente: '' }[x.revision]}>${x.revision}<//></td></tr>`)}</tbody></table></div>`}<//>
   <//>`;
 }
 
+
 // =====================================================================
-// Editor de una llamada (abierta o devuelta)
+// Editor de una llamada (abierta o devuelta) — todo manual
 // =====================================================================
 function Editor({ ctx, id }) {
   const c = useCarga(async () => {
     const ll = await q(sb.from('v_llamadas').select('*').eq('id', id).maybeSingle());
     if (!ll) throw new Error('La llamada no existe o no es suya.');
-    const [cli, dic, productos, marcas, actores, bloques, motivos, minimo] = await Promise.all([
+    const [cli, productos, marcas, actores, bloques, motivos] = await Promise.all([
       q(sb.from('clientes').select('*').eq('codigo', ll.cliente).single()),
-      diccionario(), catalogo('productos'), catalogo('marcas'), catalogo('actores'),
-      catalogo('tipos_bloque'), catalogo('motivos_baja'), parametro('duracion_minima_seg', 45)
+      catalogo('productos'), catalogo('marcas'), catalogo('actores'), catalogo('tipos_bloque'), catalogo('motivos_baja')
     ]);
     const bajaPrevia = await q(sb.from('bajas_cliente').select('id, estado, llamada_id').eq('cliente', ll.cliente).eq('estado', 'pendiente'));
     // solicitudes ya creadas desde esta llamada (al corregir una devuelta no se repiten)
@@ -145,45 +135,56 @@ function Editor({ ctx, id }) {
       ctx.tiene('sol_precio') ? q(sb.from('solicitudes_precio').select('id').eq('llamada_id', id)) : [],
       ctx.tiene('sol_credito') ? q(sb.from('solicitudes_credito').select('id').eq('llamada_id', id)) : []
     ]);
-    return { ll, cli, dic, productos, marcas, actores, bloques, motivos, minimo: Number(minimo), bajaPrevia,
+    return { ll, cli, productos, marcas, actores: actores.filter((a) => a.codigo !== 'DISTHARSA'), bloques, motivos, bajaPrevia,
       yaPrecio: precioPrevio.length > 0, yaCredito: creditoPrevio.length > 0 };
   }, [id]);
   return html`<${Estado} c=${c}>${(d) => html`<${Formulario} ctx=${ctx} d=${d} />`}<//>`;
 }
 
-function Formulario({ ctx, d }) {
-  const { ll, cli, dic } = d;
-  const editable = ll.monitora_id === ctx.uid && (ll.estado === 'abierta' || ll.revision === 'devuelta');
-  const previo = ll.datos_autorizados && ll.datos_autorizados.version ? ll.datos_autorizados : null;
-  const [form, setForm] = useState(previo ? previo.form : {
-    quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
-    tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' });
-  const [bloques, setBloques] = useState(previo ? previo.bloques : []);
-  const [nota, setNota] = useState(ll.nota_original || '');
-  const [lineas, setLineas] = useState(previo ? previo.consumo.map((l) => ({ ...l, _id: nuevoId() })) : []);
-  const [cobro, setCobro] = useState(previo ? previo.cobro : []);
-  const [sinc, setSinc] = useState(!previo);           // la ficha sigue a la nota hasta que se edite a mano
-  const [acc, setAcc] = useState(previo ? previo.acciones : { precio: false, credito: false, baja: null, pedido: '', queja: '' });
-  const [ocupado, setOcupado] = useState(false);
-  const [ahora, setAhora] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setAhora(Date.now()), 1000); return () => clearInterval(t); }, []);
+/* Lo guardado antes (borrador o llamada devuelta) → estado de la pantalla */
+function desdeGuardado(ll, cli) {
+  const p = ll.datos_autorizados || {};
+  const form = p.form || { quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
+    tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' };
+  if (p.version === 2) {
+    return { form, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
+      noNos: !!ll.no_nos_compra, nos: (p.nos_compra || []).map((x) => ({ ...x, _id: nuevoId() })),
+      comp: (p.competencia || []).map((x) => ({ ...x, _id: nuevoId() })),
+      acc: p.acciones || { precio: false, credito: false, baja: null } };
+  }
+  // llamadas guardadas con la pantalla anterior (con bot): se reacomodan
+  const cons = p.consumo || [];
+  return { form, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
+    noNos: !!ll.no_nos_compra,
+    nos: cons.filter((x) => x.nos_compra === true).map((x) => ({ ...filaNos(), producto: x.producto, cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })),
+    comp: cons.filter((x) => x.nos_compra !== true).map((x) => ({ ...filaComp(), proveedor: x.proveedor || '',
+      que: x.marca_competencia ? 'm:' + x.marca_competencia : x.producto ? 'p:' + x.producto : '', cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })),
+    acc: p.acciones ? { precio: !!p.acciones.precio, credito: !!p.acciones.credito, baja: p.acciones.baja || null } : { precio: false, credito: false, baja: null } };
+}
 
-  // el bot corre en cada cambio de nota (es determinístico y tarda < 1 ms)
-  const prop = useMemo(() => window.ParserBot.analizar(nota, dic), [nota, dic]);
-  useEffect(() => {
-    if (!sinc) return;
-    setLineas(prop.consumo.map(desdeBot));
-    setCobro(prop.cobro.map((x) => ({ ...x, revisado: false })));
-  }, [prop, sinc]);
+function Formulario({ ctx, d }) {
+  const { ll, cli } = d;
+  const editable = ll.monitora_id === ctx.uid && (ll.estado === 'abierta' || ll.revision === 'devuelta');
+  const ini = desdeGuardado(ll, cli);
+  const [form, setForm] = useState(ini.form);
+  const [bloques, setBloques] = useState(ini.bloques);
+  const [nota, setNota] = useState(ini.nota);
+  const [comentarios, setComentarios] = useState(ini.comentarios);
+  const [noNos, setNoNos] = useState(ini.noNos);
+  const [nos, setNos] = useState(ini.nos);
+  const [comp, setComp] = useState(ini.comp);
+  const [acc, setAcc] = useState(ini.acc);
+  const [ocupado, setOcupado] = useState(false);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
-  const editarLinea = (lid, cambios) => { setSinc(false); setLineas((ls) => ls.map((l) => (l._id === lid ? { ...l, ...cambios } : l))); };
-  const quitarLinea = (lid) => { setSinc(false); setLineas((ls) => ls.filter((l) => l._id !== lid)); };
   const tieneBloque = (t) => bloques.some((b) => b.tipo === t);
   function toggleBloque(t) {
     setBloques((bs) => (bs.some((b) => b.tipo === t) ? bs.filter((b) => b.tipo !== t) : bs.concat([{ tipo: t, detalle: '' }])));
   }
-  const seg = Math.max(0, Math.round(((ll.cierre ? new Date(ll.cierre).getTime() : ahora) - new Date(ll.inicio).getTime()) / 1000));
+  const cambiarNos = (fid, c) => setNos((l) => l.map((x) => (x._id === fid ? { ...x, ...c } : x)));
+  const cambiarComp = (fid, c) => setComp((l) => l.map((x) => (x._id === fid ? { ...x, ...c } : x)));
+  const noContesto = form.quien_atendio === 'No contestó';
+  const telefonos = [cli.telefonos, cli.telefono2].filter(Boolean);
 
   // ---------------- validación antes de cerrar
   const faltas = [];
@@ -194,11 +195,14 @@ function Formulario({ ctx, d }) {
     const t = d.bloques.find((x) => x.codigo === b.tipo);
     if (t && t.requiere_detalle && !b.detalle.trim()) faltas.push('Detalle de "' + t.nombre + '"');
   });
-  lineas.forEach((l, i) => {
-    if (!l.producto && !l.marca_competencia) faltas.push(`Línea ${i + 1}: elija producto o marca`);
-    if (l.confirmar && !l.revisada) faltas.push(`Línea ${i + 1}: confirme lo marcado en ámbar`);
-  });
-  cobro.forEach((x, i) => { if (x.confirmar && !x.revisado) faltas.push(`Cobro ${i + 1}: confirme el monto`); });
+  if (!noContesto) {
+    if (!noNos && !nos.length) faltas.push('Registre lo que nos compra o marque "No nos compra nada"');
+    if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); });
+    comp.forEach((x, i) => {
+      if (!x.proveedor || (x.proveedor === 'otro' && !x.proveedor_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: a quién le compra`);
+      if (!x.que || (x.que === 'otro' && !x.que_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: qué le compra`);
+    });
+  }
   if (acc.baja) {
     const m = d.motivos.find((x) => x.codigo === acc.baja.motivo);
     if (!m) faltas.push('Motivo de la baja');
@@ -206,17 +210,22 @@ function Formulario({ ctx, d }) {
   }
 
   function datos() {
-    const limpias = lineas.map(({ _id, revisada, origen, ...l }) => ({ ...l, revisada, origen }));
-    const bloquesFinal = bloques.map((b) => (b.tipo === 'cobro' ? { ...b, datos: { cobro } } : b));
-    const anot = [];
-    if (acc.pedido.trim()) anot.push({ tipo: 'pedido', texto: acc.pedido.trim() });
-    if (acc.queja.trim()) anot.push({ tipo: 'queja', texto: acc.queja.trim() });
+    const nosFinal = noContesto || noNos ? [] : nos;
+    const compFinal = noContesto ? [] : comp;
+    const consumo = nosFinal.map((x) => ({ producto: x.producto, nos_compra: true, cantidad: x.cantidad, unidad: x.unidad, precio: x.precio }))
+      .concat(compFinal.map((x) => ({
+        nos_compra: false,
+        proveedor: x.proveedor && x.proveedor !== 'otro' ? x.proveedor : null,
+        proveedor_otro: x.proveedor === 'otro' ? x.proveedor_otro : null,
+        marca_competencia: x.que.startsWith('m:') ? x.que.slice(2) : null,
+        producto: x.que.startsWith('p:') ? x.que.slice(2) : null,
+        marca_otra: x.que === 'otro' ? x.que_otro : null,
+        cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })));
+    const limpia = (l) => l.map(({ _id, ...x }) => x);
     return {
-      ...form, nota_original: nota, propuesta_bot: prop, parser_version: prop.parser_version, dic_version: prop.dic_version,
-      datos_autorizados: { version: 1, form, bloques, consumo: limpias, cobro, acciones: acc },
-      bloques: bloquesFinal,
-      consumo: window.ParserBot.aFilasConsumo(limpias, null, null).map(({ llamada_id, bloque_id, ...f }) => f),
-      anotaciones: anot,
+      ...form, nota_original: nota, comentarios_cliente: '', no_nos_compra: !noContesto && noNos,
+      datos_autorizados: { version: 2, form, bloques, nos_compra: limpia(nosFinal), competencia: limpia(compFinal), acciones: acc },
+      bloques, consumo,
       baja: acc.baja && !d.bajaPrevia.length ? acc.baja : null
     };
   }
@@ -232,7 +241,6 @@ function Formulario({ ctx, d }) {
       if (pPrecio && ctx.tiene('sol_precio')) return ctx.navegar('sol-precio', { ...base, luego: pCredito && ctx.tiene('sol_credito') ? 'credito' : '' });
       if (pCredito && ctx.tiene('sol_credito')) return ctx.navegar('sol-credito', base);
       if (ll.revision === 'devuelta') return ctx.navegar('llamadas', { tab: 'devueltas' });
-      if (pPrecio || pCredito) toast('No tiene el módulo para crear la solicitud marcada; avise a su supervisora.', 'warn', 8000);
       ctx.navegar('llamadas', { tab: 'nueva' });
     } catch (e) { setOcupado(false); }
   }
@@ -241,129 +249,112 @@ function Formulario({ ctx, d }) {
     return html`<${Pagina} titulo="Llamada"><${Banner} tipo="warn">Esta llamada ya está cerrada y en revisión; no se puede editar.<//>
       <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas')}>Volver<//><//>`;
   }
-  const sugeridos = prop.bloques_sugeridos.filter((b) => !tieneBloque(b));
-  return html`<${Pagina} titulo=${cli.nombre} texto=${`${cli.codigo} · ${cli.categoria} · ruta ${cli.ruta || '—'}`}>
+  const otroBloque = (t) => (d.bloques.find((x) => x.codigo === t) || {});
+  return html`<${Pagina} titulo=${cli.nombre} texto=${`Código ${cli.codigo} · ${cli.categoria} · ruta ${cli.ruta || '—'}`}>
     ${ll.revision === 'devuelta' && html`<${Banner} tipo="error"><b>Devuelta por ${ll.revisado_por_nombre}:</b> ${ll.revision_motivo}<br/>Corrija y pulse "Corregir y reenviar".<//>`}
     ${ll.fuera_de_cartera && html`<${Banner} tipo="warn">Cliente fuera de su cartera: la llamada queda marcada.<//>`}
     <div class="stats">
-      <div class="stat"><div class="k">Tiempo de llamada</div><div class=${'reloj' + (seg < d.minimo ? ' corta' : '')}>${duracion(seg)}</div></div>
       <${StatC} k="Saldo en sistema" v=${dinero(cli.saldo_sistema)} />
       <${StatC} k="Límite de crédito" v=${dinero(cli.limite_credito)} />
       <${StatC} k="Última compra" v=${fecha(cli.ultima_compra)} />
+      <${StatC} k="Teléfonos" v=${telefonos.join(' · ') || '—'} />
     </div>
 
-    <${Card} eyebrow="PASO 2" titulo="Contacto">
+    <${Card} eyebrow="1" titulo="Contacto y gestión">
       <div class="grid">
+        <${Campo} label="¿A qué teléfono llamó?">
+          <input class="in mono" list="tels-cliente" value=${form.telefono_contacto} onInput=${(e) => set('telefono_contacto')(e.target.value)} />
+          <datalist id="tels-cliente">${telefonos.map((t) => html`<option value=${t} />`)}</datalist>
+        <//>
         <${Campo} label="¿Quién atendió?" req><${Seg} opciones=${ATENDIO} valor=${form.quien_atendio} onChange=${set('quien_atendio')} mal=${!form.quien_atendio} /><//>
-        <${Campo} label="Teléfono de contacto"><input class="in mono" value=${form.telefono_contacto} onInput=${(e) => set('telefono_contacto')(e.target.value)} /><//>
         ${form.quien_atendio === 'Familiar o tercero' && html`
           <${Campo} label="Nombre del tercero" req><input class="in" value=${form.tercero_nombre} onInput=${(e) => set('tercero_nombre')(e.target.value)} /><//>
           <${Campo} label="Relación"><input class="in" value=${form.tercero_relacion} onInput=${(e) => set('tercero_relacion')(e.target.value)} /><//>`}
       </div>
-    <//>
-
-    <${Card} titulo="Tipo de gestión" eyebrow="BLOQUES DE LA LLAMADA">
-      <div class="toggles">
-        ${d.bloques.map((b) => html`<button class=${tieneBloque(b.codigo) ? 'on' : sugeridos.includes(b.codigo) ? 'sug' : ''} onClick=${() => toggleBloque(b.codigo)}>${b.nombre}</button>`)}
-      </div>
-      ${sugeridos.length > 0 && html`<div class="hint">El bot sugiere: ${sugeridos.join(', ')} (borde punteado).</div>`}
-      ${bloques.filter((b) => (d.bloques.find((x) => x.codigo === b.tipo) || {}).requiere_detalle).map((b) => html`
-        <${Campo} cls="block" label=${'Detalle de "' + (d.bloques.find((x) => x.codigo === b.tipo) || {}).nombre + '"'} req>
-          <input class=${'in' + (!b.detalle.trim() ? ' bad' : '')} value=${b.detalle}
-            onInput=${(e) => setBloques((bs) => bs.map((x) => (x.tipo === b.tipo ? { ...x, detalle: e.target.value } : x)))} />
-        <//>`)}
-    <//>
-
-    <div class="dos">
-      <${Card} eyebrow="ASISTENTE" titulo="Nota de la llamada">
-        <textarea class="in nota-in" placeholder="Ej.: 3 qq ss c/s a molsa, famosa 2 qq a dist. molina; ab $50 c/15d"
-          value=${nota} onInput=${(e) => setNota(e.target.value)}></textarea>
-        <div class="hint">El bot lee la nota mientras escribe y arma la ficha. Lo dudoso queda en ámbar.</div>
-        ${prop.alertas.map((a) => html`<div class="hint warn">⚠ ${a.texto}</div>`)}
-        ${!sinc && html`<div class="row" style="margin-top:10px"><span class="small muted">Editó la ficha a mano; ya no sigue a la nota.</span>
-          <${Btn} sm variant="ghost" onClick=${() => setSinc(true)}>Volver a armar la ficha desde la nota<//></div>`}
-      <//>
-      <${Card} eyebrow="PARA CERRAR" titulo="Acciones derivadas">
-        <div class="stack" style="gap:10px">
-          ${ctx.tiene('sol_precio') && html`<label class="check"><input type="checkbox" checked=${acc.precio} disabled=${d.yaPrecio} onChange=${(e) => setAcc({ ...acc, precio: e.target.checked })} /> Solicitud de precio ${d.yaPrecio ? html`<span class="small muted">(ya enviada desde esta llamada)</span>` : '(se abre al cerrar)'}</label>`}
-          ${ctx.tiene('sol_credito') && html`<label class="check"><input type="checkbox" checked=${acc.credito} disabled=${d.yaCredito} onChange=${(e) => setAcc({ ...acc, credito: e.target.checked })} /> Solicitud de crédito ${d.yaCredito ? html`<span class="small muted">(ya enviada desde esta llamada)</span>` : '(se abre al cerrar)'}</label>`}
-          <label class="check"><input type="checkbox" checked=${!!acc.baja} disabled=${d.bajaPrevia.length > 0}
-            onChange=${(e) => setAcc({ ...acc, baja: e.target.checked ? { motivo: '', detalle: '' } : null })} /> Baja de cliente
-            ${d.bajaPrevia.length > 0 && html`<span class="small muted"> (ya hay una baja pendiente)</span>`}</label>
-          ${acc.baja && html`<div class="grid" style="width:100%">
-            <${Campo} label="Motivo" req><select class=${'in' + (!acc.baja.motivo ? ' bad' : '')} value=${acc.baja.motivo} onChange=${(e) => setAcc({ ...acc, baja: { ...acc.baja, motivo: e.target.value } })}>
-              <option value="">—</option>${d.motivos.map((m) => html`<option value=${m.codigo}>${m.nombre}</option>`)}</select><//>
-            <${Campo} label="Detalle" req=${(d.motivos.find((m) => m.codigo === acc.baja.motivo) || {}).requiere_detalle}>
-              <input class="in" value=${acc.baja.detalle} onInput=${(e) => setAcc({ ...acc, baja: { ...acc.baja, detalle: e.target.value } })} /><//>
-          </div>`}
-          <${Campo} cls="full" label="Pedido"><textarea class="in" rows="2" value=${acc.pedido} onInput=${(e) => setAcc({ ...acc, pedido: e.target.value })}></textarea><//>
-          <${Campo} cls="full" label="Queja"><textarea class="in" rows="2" value=${acc.queja} onInput=${(e) => setAcc({ ...acc, queja: e.target.value })}></textarea><//>
+      <div class="block">
+        <div class="k" style="font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:7px">Tipo de gestión *</div>
+        <div class="toggles">
+          ${d.bloques.map((b) => html`<button class=${tieneBloque(b.codigo) ? 'on' : ''} onClick=${() => toggleBloque(b.codigo)}>${b.nombre}</button>`)}
         </div>
-      <//>
-    </div>
+        ${bloques.filter((b) => otroBloque(b.tipo).requiere_detalle).map((b) => html`
+          <${Campo} cls="block" label=${'Detalle de "' + otroBloque(b.tipo).nombre + '"'} req>
+            <input class=${'in' + (!b.detalle.trim() ? ' bad' : '')} value=${b.detalle}
+              onInput=${(e) => setBloques((bs) => bs.map((x) => (x.tipo === b.tipo ? { ...x, detalle: e.target.value } : x)))} />
+          <//>`)}
+      </div>
+    <//>
 
-    <${Card} eyebrow="FICHA DE AUTORIZACIÓN" titulo="Consumo" acciones=${html`<${Btn} sm variant="ghost" onClick=${() => { setSinc(false); setLineas((l) => l.concat([lineaVacia()])); }}>+ Línea<//>`}>
-      ${!lineas.length && html`<div class="muted small">Sin productos. Escriba la nota o agregue una línea.</div>`}
-      ${lineas.map((l, i) => html`<${LineaFicha} key=${l._id} n=${i + 1} l=${l} d=${d} onCambio=${(c) => editarLinea(l._id, c)} onQuitar=${() => quitarLinea(l._id)} />`)}
-      ${cobro.length > 0 && html`<div class="block"><div class="k">Cobro detectado</div>${cobro.map((x, i) => html`
-        <div class=${'ficha-l' + (x.confirmar && !x.revisado ? ' confirmar' : ' ok')}>
-          <div class="fila">
-            <${Campo} label="Tipo"><div class="ro">${x.tipo}</div><//>
-            <${Campo} label="Monto"><input class=${'in mono' + (x.confirmar ? ' amb' : '')} type="number" step="0.01" value=${x.monto ?? ''}
-              onInput=${(e) => setCobro((cs) => cs.map((y, k) => (k === i ? { ...y, monto: aNum(e.target.value) } : y)))} /><//>
-            <${Campo} label="Frecuencia"><select class="in" value=${x.frecuencia || ''} onChange=${(e) => setCobro((cs) => cs.map((y, k) => (k === i ? { ...y, frecuencia: e.target.value || null } : y)))}>
-              <option value="">—</option>${FRECUENCIAS.map((f) => html`<option value=${f}>${ETIQUETA_FREC[f]}</option>`)}</select><//>
-          </div>
-          ${(x.alertas || []).map((a) => html`<div class="alertas">⚠ ${a.texto}</div>`)}
-          ${x.confirmar && html`<div class="pie"><span></span><label class="check"><input type="checkbox" checked=${x.revisado}
-            onChange=${(e) => setCobro((cs) => cs.map((y, k) => (k === i ? { ...y, revisado: e.target.checked } : y)))} /> Revisado</label></div>`}
-        </div>`)}</div>`}
+    ${noContesto ? html`<${Banner} tipo="info">No contestó: no se piden compras. Marque el tipo de gestión, anote lo necesario y cierre.<//>` : html`
+    <${Card} eyebrow="2" titulo="Lo que nos compra a nosotros"
+      acciones=${!noNos && html`<${Btn} sm variant="ghost" onClick=${() => setNos((l) => l.concat([filaNos()]))}>+ Agregar producto<//>`}>
+      <label class=${'nonos' + (noNos ? ' on' : '')}><input type="checkbox" checked=${noNos}
+        onChange=${(e) => setNoNos(e.target.checked)} /> No nos compra nada</label>
+      ${noNos && nos.length > 0 && html`<div class="hint warn">Las ${nos.length} fila(s) escritas no se guardarán mientras esté marcado "No nos compra nada".</div>`}
+      ${!noNos && !nos.length && html`<div class="muted small">Sin productos. Pulse "+ Agregar producto" o marque "No nos compra nada".</div>`}
+      ${!noNos && nos.map((x, i) => html`<div class="compra-fila" key=${x._id}>
+        <${Campo} label=${'Producto ' + (i + 1)}><${SelProducto} valor=${x.producto} productos=${d.productos} amb=${!x.producto} onChange=${(v) => cambiarNos(x._id, { producto: v })} /><//>
+        <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarNos(x._id, { cantidad: n })} /><//>
+        <${Campo} label="Precio ($)"><${NumIn} cls="in mono" valor=${x.precio ?? ''} onNum=${(n) => cambiarNos(x._id, { precio: n })} /><//>
+        <${Btn} sm variant="ghost" style="height:38px" title="Quitar fila" onClick=${() => setNos((l) => l.filter((y) => y._id !== x._id))}>×<//>
+      </div>`)}
+    <//>
+
+    <${Card} eyebrow="3" titulo="A quién le compra (competencia)"
+      acciones=${html`<${Btn} sm variant="ghost" onClick=${() => setComp((l) => l.concat([filaComp()]))}>+ Agregar proveedor<//>`}>
+      ${!comp.length && html`<div class="muted small">Si le compra a otro proveedor, pulse "+ Agregar proveedor" (una fila por cada uno).</div>`}
+      ${comp.map((x, i) => html`<div class="compra-fila comp" key=${x._id}>
+        <${Campo} label=${'Proveedor ' + (i + 1)}>
+          <select class=${'in' + (!x.proveedor ? ' amb' : '')} value=${x.proveedor} onChange=${(e) => cambiarComp(x._id, { proveedor: e.target.value })}>
+            <option value="">— a quién —</option>
+            ${d.actores.map((a) => html`<option value=${a.codigo}>${a.nombre || a.codigo}</option>`)}
+            <option value="otro">Otro (escribir)</option>
+          </select>
+          ${x.proveedor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${x.proveedor_otro} onInput=${(e) => cambiarComp(x._id, { proveedor_otro: e.target.value })} />`}
+        <//>
+        <${Campo} label="Qué le compra">
+          <select class=${'in' + (!x.que ? ' amb' : '')} value=${x.que} onChange=${(e) => cambiarComp(x._id, { que: e.target.value })}>
+            <option value="">— marca o producto —</option>
+            <optgroup label="Marcas de la competencia">${d.marcas.map((m) => html`<option value=${'m:' + m.codigo}>${m.codigo}</option>`)}</optgroup>
+            <optgroup label="Tipo de producto (nuestro catálogo)">${d.productos.map((p) => html`<option value=${'p:' + p.codigo}>${p.codigo} · ${p.nombre}</option>`)}</optgroup>
+            <option value="otro">Otro (escribir)</option>
+          </select>
+          ${x.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Qué le compra" value=${x.que_otro} onInput=${(e) => cambiarComp(x._id, { que_otro: e.target.value })} />`}
+        <//>
+        <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarComp(x._id, { cantidad: n })} /><//>
+        <${Campo} label="Precio ($)"><${NumIn} cls="in mono" valor=${x.precio ?? ''} onNum=${(n) => cambiarComp(x._id, { precio: n })} /><//>
+        <${Btn} sm variant="ghost" style="height:38px" title="Quitar fila" onClick=${() => setComp((l) => l.filter((y) => y._id !== x._id))}>×<//>
+      </div>`)}
+    <//>`}
+
+    <${Card} eyebrow="4" titulo="Notas de la llamada">
+      <textarea class="in nota-in" placeholder="Lo que habló con el cliente: comentarios, quejas, pedidos, avisos" value=${nota} onInput=${(e) => setNota(e.target.value)}></textarea>
+    <//>
+
+    <${Card} eyebrow="OPCIONAL" titulo="Después de cerrar">
+      <div class="stack" style="gap:10px">
+        <div class="hint" style="margin-top:0">Nada se abre solo: marque únicamente lo que usted decida tramitar.</div>
+        ${ctx.tiene('sol_precio') && html`<label class="check"><input type="checkbox" checked=${acc.precio} disabled=${d.yaPrecio} onChange=${(e) => setAcc({ ...acc, precio: e.target.checked })} /> Hacer solicitud de precio ${d.yaPrecio ? html`<span class="small muted">(ya enviada desde esta llamada)</span>` : ''}</label>`}
+        ${ctx.tiene('sol_credito') && html`<label class="check"><input type="checkbox" checked=${acc.credito} disabled=${d.yaCredito} onChange=${(e) => setAcc({ ...acc, credito: e.target.checked })} /> Hacer solicitud de crédito ${d.yaCredito ? html`<span class="small muted">(ya enviada desde esta llamada)</span>` : ''}</label>`}
+        <label class="check"><input type="checkbox" checked=${!!acc.baja} disabled=${d.bajaPrevia.length > 0}
+          onChange=${(e) => setAcc({ ...acc, baja: e.target.checked ? { motivo: '', detalle: '' } : null })} /> Reportar baja de cliente
+          ${d.bajaPrevia.length > 0 && html`<span class="small muted"> (ya hay una baja pendiente)</span>`}</label>
+        ${acc.baja && html`<div class="grid" style="width:100%">
+          <${Campo} label="Motivo" req><select class=${'in' + (!acc.baja.motivo ? ' bad' : '')} value=${acc.baja.motivo} onChange=${(e) => setAcc({ ...acc, baja: { ...acc.baja, motivo: e.target.value } })}>
+            <option value="">—</option>${d.motivos.map((m) => html`<option value=${m.codigo}>${m.nombre}</option>`)}</select><//>
+          <${Campo} label="Detalle" req=${(d.motivos.find((m) => m.codigo === acc.baja.motivo) || {}).requiere_detalle}>
+            <input class="in" value=${acc.baja.detalle} onInput=${(e) => setAcc({ ...acc, baja: { ...acc.baja, detalle: e.target.value } })} /><//>
+        </div>`}
+      </div>
     <//>
 
     ${faltas.length > 0 && html`<${Banner} tipo="warn"><b>Antes de cerrar:</b> ${faltas.join(' · ')}<//>`}
     <div class="actions">
-      <${Btn} onClick=${() => guardar(true)} disabled=${ocupado || faltas.length > 0}>${ll.revision === 'devuelta' ? 'Corregir y reenviar' : 'Autorizar y cerrar llamada'}<//>
+      <${Btn} onClick=${() => guardar(true)} disabled=${ocupado || faltas.length > 0}>${ll.revision === 'devuelta' ? 'Corregir y reenviar' : 'Cerrar llamada'}<//>
       ${ll.estado === 'abierta' && html`<${Btn} variant="ghost" onClick=${() => guardar(false)} disabled=${ocupado}>Guardar borrador<//>`}
       <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas', { tab: 'curso' })}>Salir sin guardar<//>
     </div>
   <//>`;
 }
 const StatC = ({ k, v }) => html`<div class="stat"><div class="k">${k}</div><div class="v" style="font-size:18px">${v}</div></div>`;
-
-function LineaFicha({ n, l, d, onCambio, onQuitar }) {
-  const amb = l.confirmar && !l.revisada;
-  const esMarca = !!l.marca_competencia && !l.producto;
-  const equiv = l.marca_competencia ? (l.equivalentes && l.equivalentes.length ? l.equivalentes : []) : [];
-  return html`<div class=${'ficha-l' + (amb ? ' confirmar' : ' ok')}>
-    <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <div><b class="mono">#${n}</b> <span class="texto">${l.texto_original || '(línea manual)'}</span> ${l.origen === 'bot' && html`<span class="bot">bot</span>`}</div>
-      <button class="rm" title="Quitar" onClick=${onQuitar}>×</button>
-    </div>
-    <div class="fila">
-      <${Campo} label="Producto nuestro">
-        <${SelProducto} valor=${l.producto} productos=${d.productos} amb=${amb && !esMarca} onChange=${(v) => onCambio({ producto: v })} />
-      <//>
-      <${Campo} label="Marca competencia">
-        <select class=${'in' + (amb && esMarca ? ' amb' : '')} value=${l.marca_competencia || ''} onChange=${(e) => onCambio({ marca_competencia: e.target.value || null, nos_compra: e.target.value ? false : l.nos_compra })}>
-          <option value="">—</option>${d.marcas.map((m) => html`<option value=${m.codigo}>${m.codigo}</option>`)}</select>
-      <//>
-      <${Campo} label="Cantidad"><input class="in mono" type="number" step="0.01" value=${l.cantidad ?? ''} onInput=${(e) => onCambio({ cantidad: aNum(e.target.value) })} /><//>
-      <${Campo} label="Unidad"><select class="in" value=${l.unidad || ''} onChange=${(e) => onCambio({ unidad: e.target.value || null })}>
-        <option value="">—</option>${UNIDADES.map((u) => html`<option value=${u}>${u}</option>`)}</select><//>
-      <${Campo} label="Frecuencia"><select class="in" value=${l.frecuencia || ''} onChange=${(e) => onCambio({ frecuencia: e.target.value || null })}>
-        <option value="">—</option>${FRECUENCIAS.map((f) => html`<option value=${f}>${ETIQUETA_FREC[f]}${f === 'dia_especifico' && l.dia ? ': ' + l.dia : ''}</option>`)}</select><//>
-      <${Campo} label="Le compra a"><select class="in" value=${l.proveedor || ''} onChange=${(e) => onCambio({ proveedor: e.target.value || null, nos_compra: e.target.value ? e.target.value === 'DISTHARSA' : null })}>
-        <option value="">—</option>${d.actores.map((a) => html`<option value=${a.codigo}>${a.codigo}</option>`)}</select><//>
-      <${Campo} label="¿Nos compra?"><${Seg} mini opciones=${[{ v: true, l: 'Sí' }, { v: false, l: 'No' }]} valor=${l.nos_compra} onChange=${(v) => onCambio({ nos_compra: v === '' ? null : v })} /><//>
-      <${Campo} label="Precio"><input class=${'in mono' + (l.alertas.some((a) => a.codigo === 'precio_inferido') && amb ? ' amb' : '')} type="number" step="0.01" value=${l.precio ?? ''} onInput=${(e) => onCambio({ precio: aNum(e.target.value) })} /><//>
-    </div>
-    ${l.candidatos && l.candidatos.length > 0 && html`<div class="cand"><span class="small muted">Candidatos:</span>${l.candidatos.map((c) => html`
-      <button onClick=${() => onCambio(d.productos.some((p) => p.codigo === c) ? { producto: c } : { marca_competencia: c })}>${c}</button>`)}</div>`}
-    ${equiv.length > 0 && html`<div class="hint">Equivale a: <b class="mono">${equiv.join(', ')}</b></div>`}
-    ${l.alertas.length > 0 && html`<div class="alertas">${l.alertas.map((a) => html`<div>⚠ ${a.texto}</div>`)}</div>`}
-    <div class="pie">
-      <label class="check" style="padding:0"><input type="checkbox" checked=${l.no_consume} onChange=${(e) => onCambio({ no_consume: e.target.checked })} /> No lo consume</label>
-      ${l.confirmar && html`<label class="check" style="padding:0"><input type="checkbox" checked=${l.revisada} onChange=${(e) => onCambio({ revisada: e.target.checked })} /> <b>Revisado y correcto</b></label>`}
-    </div>
-  </div>`;
-}
+const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor || ''} onChange=${(e) => onChange(e.target.value || null)}>
+  <option value="">—</option>${UNIDADES.map((u) => html`<option value=${u}>${u}</option>`)}</select>`;

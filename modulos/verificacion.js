@@ -53,14 +53,13 @@ export default function Verificacion({ ctx }) {
         </div>
         <${Card} titulo=${lista.length + ' llamada(s)'} flush>
           ${!lista.length ? html`<${Vacio} titulo="Nada con esos filtros" />` : html`<div class="scroll"><table>
-            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Bot</th><th>Revisión</th><th></th></tr></thead>
+            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Revisión</th><th></th></tr></thead>
             <tbody>${lista.map((l) => {
-              const alertas = (l.propuesta_bot && l.propuesta_bot.requiere_revision) ? 'revisar' : '';
               return html`<tr>
                 <td class="mono">${hora(l.inicio)}</td><td>${l.monitora_nombre}</td>
                 <td>${l.cliente_nombre}<div class="sub">${l.cliente} · ruta ${l.ruta || '—'}${l.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
                 <td class="mono" style=${l.duracion_seg < b.minimo ? 'color:var(--amber);font-weight:700' : ''}>${duracion(l.duracion_seg)}</td>
-                <td>${l.quien_atendio || '—'}</td><td>${alertas && html`<${Chip} tono="amber">${alertas}<//>`}</td>
+                <td>${l.quien_atendio || '—'}</td>
                 <td><${Chip} tono=${TONO[l.revision]}>${l.revision}<//>${l.veces_devuelta ? html`<div class="sub">devuelta ${l.veces_devuelta}×</div>` : ''}</td>
                 <td><${Btn} sm variant="ghost" onClick=${() => setVer(l)}>Ver<//></td></tr>`;
             })}</tbody></table></div>`}
@@ -74,6 +73,9 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
   const [devolver, setDevolver] = useState(false);
   const extra = useCarga(() => q(sb.from('llamada_anotaciones').select('tipo, texto').eq('llamada_id', l.id)), [l.id]);
   const da = l.datos_autorizados || {};
+  const cons = useCarga(() => q(sb.from('llamada_consumo').select('*').eq('llamada_id', l.id).order('id')), [l.id]);
+  const nuestras = (cons.datos || []).filter((c) => c.nos_compra);
+  const competencia = (cons.datos || []).filter((c) => !c.nos_compra);
   const propia = l.monitora_id === ctx.uid;
   async function revisar(revision, motivo) {
     const r = await accion(() => q(sb.from('llamadas').update({ revision, revision_motivo: motivo || null }).eq('id', l.id).select('id')),
@@ -94,15 +96,22 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     </div>
     ${l.revision_motivo && html`<div class="block"><${Banner} tipo="warn">Último motivo de devolución: ${l.revision_motivo}<//></div>`}
     <div class="dos block">
-      <div><div class="k" style="font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:7px">Nota original</div>
-        <div class="note pre">${l.nota_original || '(sin nota)'}</div>
+      <div>
+        <div class="kv">Notas de la llamada</div>
+        <div class="note pre">${l.nota_original || '(sin notas)'}</div>
+        ${l.comentarios_cliente && html`<div class="note pre" style="margin-top:8px">${l.comentarios_cliente}</div>`}
         ${alertasBot.length > 0 && html`<div class="hint warn" style="margin-top:8px">${alertasBot.map((a) => html`<div>⚠ ${a.texto}</div>`)}</div>`}
-        <div class="hint">${l.parser_version || ''} · diccionario v${l.dic_version || '—'}</div></div>
-      <div><div class="k" style="font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:7px">Lo autorizado por la monitora</div>
-        ${(da.consumo || []).length ? html`<table><thead><tr><th>Producto</th><th>Cant.</th><th>Frec.</th><th>Le compra a</th><th>Precio</th></tr></thead><tbody>
-          ${da.consumo.map((c) => html`<tr><td class="mono">${c.producto || c.marca_competencia || '?'}${c.no_consume ? ' (no consume)' : ''}</td>
-            <td class="mono">${num(c.cantidad)} ${c.unidad || ''}</td><td>${ETIQUETA_FREC[c.frecuencia] || c.frecuencia || '—'}${c.dia ? ' ' + c.dia : ''}</td>
-            <td>${c.proveedor || '—'}${c.nos_compra === true ? ' (nos compra)' : ''}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>` : html`<div class="note empty-txt">Sin consumo registrado</div>`}
+      </div>
+      <div>
+        <div class="kv">Lo que nos compra</div>
+        ${l.no_nos_compra ? html`<div class="note"><b>No nos compra nada</b></div>`
+          : nuestras.length ? html`<table><thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th></tr></thead><tbody>
+            ${nuestras.map((c) => html`<tr><td class="mono">${c.producto}</td><td class="mono">${num(c.cantidad)}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>`
+          : html`<div class="note empty-txt">${l.quien_atendio === 'No contestó' ? 'No contestó' : 'Sin registro'}</div>`}
+        <div class="kv" style="margin-top:12px">A quién le compra (competencia)</div>
+        ${competencia.length ? html`<table><thead><tr><th>Proveedor</th><th>Qué</th><th>Cant.</th><th>Precio</th></tr></thead><tbody>
+          ${competencia.map((c) => html`<tr><td>${c.proveedor || c.proveedor_otro || '—'}</td><td class="mono">${c.marca_competencia || c.producto || c.marca_otra || '—'}</td>
+            <td class="mono">${num(c.cantidad)}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>` : html`<div class="note empty-txt">Sin competencia registrada</div>`}
         ${(da.cobro || []).map((c) => html`<div class="hint">Cobro: ${c.tipo} ${dinero(c.monto)} ${c.frecuencia || ''}</div>`)}
         ${da.acciones && da.acciones.baja && html`<div class="hint warn">Reportó baja: ${da.acciones.baja.motivo} ${da.acciones.baja.detalle || ''}</div>`}
         ${(extra.datos || []).map((a) => html`<div class="hint"><b>${a.tipo}:</b> ${a.texto}</div>`)}

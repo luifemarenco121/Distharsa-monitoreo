@@ -1,7 +1,7 @@
 // Módulo PERSONAL: reportar acciones (rep_personal) con correlativo del
 // servidor, y mantenimiento de empleados con baja lógica y anulación de
 // acciones con motivo (empleados).
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, fecha, fechaHora } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 export default function Personal({ ctx, vista }) {
@@ -41,12 +41,12 @@ function Reportar({ ctx }) {
       return html`<${Card} titulo="Nueva acción de personal">
         ${ok && html`<${Banner} tipo="ok" onClose=${() => setOk(null)}>Acción N° <b class="mono">${ok}</b> registrada.<//>`}
         <div class="grid">
-          <${Campo} label="Empleado" req><select class="in" value=${f.empleado_id} onChange=${(e) => setF({ ...f, empleado_id: e.target.value })}>
-            <option value="">—</option>${empleados.map((e) => html`<option value=${e.id}>${e.nombre}${e.area ? ' · ' + e.area : ''}</option>`)}</select><//>
+          <${Campo} label="Empleado" req><${BuscadorLista} items=${empleados} valor=${f.empleado_id} placeholder="Buscar empleado: escriba el nombre"
+            extra=${(e) => e.area || ''} onElegir=${(e) => setF({ ...f, empleado_id: String(e.id) })} /><//>
           <${Campo} label="Fecha" req><input class="in" type="date" max=${hoyISO()} value=${f.fecha} onInput=${(e) => setF({ ...f, fecha: e.target.value })} /><//>
           <${Campo} label="Tipo" req><select class="in" value=${f.tipo} onChange=${(e) => setF({ ...f, tipo: e.target.value })}>
             <option value="">—</option>${tipos.map((x) => html`<option value=${x.codigo}>${x.nombre}</option>`)}</select><//>
-          ${t && t.requiere_hora && html`<${Campo} label="Hora" req><input class=${'in mono' + (!f.hora ? ' bad' : '')} type="time" value=${f.hora} onInput=${(e) => setF({ ...f, hora: e.target.value })} /><//>`}
+          ${t && t.requiere_hora && html`<${Campo} label="Hora" req><${HoraIn} valor=${f.hora} bad=${!f.hora} onHora=${(v) => setF({ ...f, hora: v })} /><//>`}
           <${Campo} cls="full" label="Detalle" req=${t && t.requiere_detalle}><textarea class="in" rows="2" value=${f.detalle} onInput=${(e) => setF({ ...f, detalle: e.target.value })}></textarea><//>
         </div>
         ${faltas.length > 0 && html`<div class="hint warn" style="margin-top:10px">Falta: ${faltas.join(' · ')}</div>`}
@@ -103,9 +103,9 @@ function Catalogo() {
       <div class="row" style="margin-top:12px"><${Btn} disabled=${nuevo.nombre.trim().length < 3} onClick=${alta}>Agregar<//></div>
     <//>
     <${Estado} c=${c}>${(l) => {
-      const filtrados = l.filter((e) => (ver === 'todos' || (ver === 'activos') === e.activo) && (!buscar || e.nombre.toLowerCase().includes(buscar.toLowerCase())));
+      const filtrados = l.filter((e) => (ver === 'todos' || (ver === 'activos') === e.activo) && (!buscar || [e.nombre, e.area, e.cargo, e.codigo].join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes(buscar.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())));
       return html`<${Card} titulo=${filtrados.length + ' empleado(s)'} acciones=${html`
-        <input class="in" placeholder="Buscar" value=${buscar} onInput=${(e) => setBuscar(e.target.value)} />
+        <input class="in" placeholder="Buscar empleado: nombre, área o código" style="min-width:260px" value=${buscar} onInput=${(e) => setBuscar(e.target.value)} />
         <select class="in" value=${ver} onChange=${(e) => setVer(e.target.value)}><option value="activos">Activos</option><option value="baja">De baja</option><option value="todos">Todos</option></select>`} flush>
         <div class="scroll"><table><thead><tr><th>Nombre</th><th>Área</th><th>Cargo</th><th>Código</th><th>Cuenta</th><th></th></tr></thead>
         <tbody>${filtrados.map((e) => edit && edit.id === e.id ? html`<tr>

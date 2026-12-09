@@ -349,3 +349,37 @@ table.matriz input[type=checkbox]{width:18px;height:18px;accent-color:var(--teal
 .probador{font-family:'IBM Plex Mono',monospace;font-size:12.5px;background:#FAFBFC;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;max-height:320px;overflow:auto}
 tr.amb td{background:#FFFBF0}
 .stat .v.chico{font-size:17px;padding-top:8px}
+
+/* Paso 5: usuario recordado en el login */
+.login .recordado{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.login .recordado .k{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.login .recordado .n{font-family:var(--display);font-size:18px;color:var(--navy);font-weight:600;margin-top:2px}
+.login .recordado .e{font-size:12px;color:var(--muted)}
+.login .recordado .link{margin-top:8px;color:var(--teal);font-size:13px;text-decoration:underline;padding:0}
+
+/* Paso 5: la lista del buscador no se recorta dentro de la tarjeta */
+.card:has(.suggest-wrap){overflow:visible}
+.card.sin-recorte{overflow:visible}
+.suggest{max-height:360px}
+.suggest .n{font-size:15px;font-weight:600;color:var(--navy)}
+.suggest .c{display:flex;gap:10px;flex-wrap:wrap}
+.suggest .fuera{color:var(--amber);font-weight:700}
+
+/* Paso 5: llamada manual */
+.compra-fila{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 34px;gap:10px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)}
+.compra-fila.comp{grid-template-columns:1.6fr 1.6fr 1fr 1fr 1fr 34px}
+.compra-fila .rm{height:38px}
+.compra-fila:last-child{border-bottom:0}
+.nonos{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-weight:600;margin-bottom:10px}
+.nonos.on{border-color:var(--amber);background:var(--amber-soft)}
+@media (max-width:760px){.compra-fila,.compra-fila.comp{grid-template-columns:1fr 1fr}.compra-fila .rm{grid-column:span 2}}
+.kv{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:7px}
+.compra-fila.cred{grid-template-columns:2fr 1fr 1fr 1fr 34px}
+.total-cred{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:12px 14px;background:var(--teal-soft);border-radius:8px;color:var(--navy)}
+.total-cred b{font-size:20px}
+.compra-fila{grid-template-columns:2fr 1fr 1fr 34px}
+.compra-fila.comp{grid-template-columns:1.6fr 1.6fr 1fr 1fr 34px}
+.hora-in{display:flex;align-items:center;gap:6px}
+.hora-in select{width:auto;min-width:64px}
+.hora-in .ampm{display:flex;gap:4px;margin-left:6px}
+.hora-in.bad select{border-color:var(--red)}

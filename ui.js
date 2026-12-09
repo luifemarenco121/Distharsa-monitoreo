@@ -140,7 +140,7 @@ export async function accion(fn, exito) {
 
 // ---------------------------------------------------------------- buscador de clientes
 /* Busca por código o nombre. Por defecto solo activos de categorías activas. */
-export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'Código o nombre del cliente', rutasPropias }) {
+export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'Buscar cliente: escriba código o nombre', rutasPropias }) {
   const [t, setT] = useState('');
   const [res, setRes] = useState([]);
   const [hi, setHi] = useState(0);
@@ -149,7 +149,7 @@ export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'C�
   useEffect(() => {
     clearTimeout(temp.current);
     const txt = t.trim();
-    if (txt.length < 2) { setRes([]); return; }
+    if (txt.length < 1) { setRes([]); return; }
     temp.current = setTimeout(async () => {
       const limpio = txt.replace(/[,()*%]/g, ' ').trim();
       let cons = sb.from('clientes').select('codigo, nombre, categoria, ruta, saldo_sistema, ultima_compra, activo, lista_precio, limite_credito')
@@ -170,11 +170,11 @@ export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'C�
       }} />
     ${abierto && res.length > 0 && html`<div class="suggest">${res.map((c, i) => html`
       <button class=${i === hi ? 'hi' : ''} onMouseDown=${(e) => { e.preventDefault(); elegir(c); }}>
-        <div class="c">${c.codigo} · ${c.categoria} · ruta ${c.ruta || '—'}${fuera(c) ? ' · FUERA DE CARTERA' : ''}</div>
         <div class="n">${c.nombre}</div>
+        <div class="c"><span>Código ${c.codigo}</span><span>${c.categoria}</span><span>Ruta ${c.ruta || '—'}</span>${fuera(c) ? html`<span class="fuera">FUERA DE CARTERA</span>` : ''}</div>
         <div class="m">Saldo ${dinero(c.saldo_sistema)} · última compra ${c.ultima_compra || '—'}</div>
       </button>`)}</div>`}
-    ${abierto && t.trim().length >= 2 && res.length === 0 && html`<div class="hint">Sin resultados${inactivos ? ' entre clientes de baja' : ' entre clientes activos PN/TD/SD'}.</div>`}
+    ${abierto && t.trim().length >= 1 && res.length === 0 && html`<div class="hint">Sin resultados${inactivos ? ' entre clientes de baja' : ' entre clientes activos PN/TD/SD'}.</div>`}
   </div>`;
 }
 
@@ -198,6 +198,14 @@ export function descargarExcel(nombre, hojas) {
   Object.entries(hojas).forEach(([h, filas]) => {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas.length ? filas : [{ '(sin datos)': '' }]), h.slice(0, 31));
   });
+  // dentro de una página publicada en claude.ai la descarga pasa por la capacidad "downloads"
+  if (window.claude && window.claude.use) {
+    return window.claude.use('downloads').then(async (dl) => {
+      if (!dl) { XLSX.writeFile(wb, nombre); return; }
+      const datos = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+      await dl.save({ filename: nombre, data: new Blob([datos], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) });
+    });
+  }
   XLSX.writeFile(wb, nombre);
 }
 
@@ -250,4 +258,72 @@ export async function leerDBF(file) {
     filas.push(fila);
   }
   return { filas, campos: campos.map((c) => c.nombre), borrados };
+}
+
+/* Campo numérico que deja escribir "18." y seguir (guarda el texto tal como se teclea;
+   hacia afuera entrega el número). Acepta coma o punto decimal. */
+export function NumIn({ valor: v0, onNum, cls = 'in mono', ...p }) {
+  const valor = v0 === '' || v0 === undefined ? null : v0;
+  const [t, setT] = useState(valor == null ? '' : String(valor));
+  useEffect(() => {
+    const actual = aNum(t.replace(',', '.'));
+    if (valor !== actual && !(valor == null && actual == null)) setT(valor == null ? '' : String(valor));
+  }, [valor]);
+  return html`<input class=${cls} type="text" inputmode="decimal" autocomplete="off" value=${t} ...${p}
+    onInput=${(e) => { const v = e.target.value.replace(/[^0-9.,-]/g, ''); if (v !== e.target.value) e.target.value = v; setT(v); onNum(aNum(v.replace(',', '.'))); }} />`;
+}
+
+/* Buscador sobre una lista ya cargada (p. ej. empleados): filtra mientras se escribe,
+   sin importar mayúsculas ni tildes, por nombre o por el texto extra (código, área). */
+const sinTildes = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function BuscadorLista({ items, valor, onElegir, nombre = (x) => x.nombre, extra = () => '', placeholder = 'Buscar…' }) {
+  const [t, setT] = useState('');
+  const [abierto, setAbierto] = useState(false);
+  const [hi, setHi] = useState(0);
+  const elegido = items.find((x) => String(x.id) === String(valor));
+  const k = sinTildes(t.trim());
+  const res = k ? items.filter((x) => sinTildes(nombre(x) + ' ' + extra(x)).includes(k)).slice(0, 30) : items.slice(0, 30);
+  function elegir(x) { setAbierto(false); setT(''); onElegir(x); }
+  return html`<div class="suggest-wrap">
+    <input class="in" placeholder=${elegido ? nombre(elegido) : placeholder} value=${t}
+      onInput=${(e) => { setT(e.target.value); setAbierto(true); setHi(0); }}
+      onFocus=${() => setAbierto(true)} onBlur=${() => setTimeout(() => setAbierto(false), 180)}
+      onKeyDown=${(e) => {
+        if (e.key === 'ArrowDown') { setHi((h) => Math.min(h + 1, res.length - 1)); e.preventDefault(); }
+        if (e.key === 'ArrowUp') { setHi((h) => Math.max(h - 1, 0)); e.preventDefault(); }
+        if (e.key === 'Enter' && res[hi]) { elegir(res[hi]); e.preventDefault(); }
+      }} />
+    ${elegido && !abierto && html`<div class="hint" style="margin-top:4px">Elegido: <b>${nombre(elegido)}</b>${extra(elegido) ? ' · ' + extra(elegido) : ''}</div>`}
+    ${abierto && res.length > 0 && html`<div class="suggest">${res.map((x, i) => html`
+      <button class=${i === hi ? 'hi' : ''} onMouseDown=${(e) => { e.preventDefault(); elegir(x); }}>
+        <div class="n">${nombre(x)}</div>${extra(x) && html`<div class="m">${extra(x)}</div>`}
+      </button>`)}</div>`}
+    ${abierto && k && res.length === 0 && html`<div class="hint">Nadie coincide con "${t}".</div>`}
+  </div>`;
+}
+
+/* Hora sin teclear AM/PM: hora y minutos en listas, AM/PM con botones.
+   Hacia afuera entrega "HH:MM" en 24 h (lo que guarda la base). */
+export function HoraIn({ valor, onHora, bad }) {
+  const [h0, m0] = (valor || '').split(':');
+  const h24 = h0 === undefined || h0 === '' ? null : Number(h0);
+  const [pm, setPm] = useState(h24 != null ? h24 >= 12 : false);
+  const h12 = h24 == null ? '' : String(((h24 + 11) % 12) + 1);
+  const min = m0 == null ? '' : m0;
+  function emitir(h, m, esPm) {
+    if (h === '' ) { onHora(''); return; }
+    const hh = (Number(h) % 12) + (esPm ? 12 : 0);
+    onHora(String(hh).padStart(2, '0') + ':' + (m === '' ? '00' : m));
+  }
+  const horas = Array.from({ length: 12 }, (_, i) => String(i + 1));
+  const minutos = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+  return html`<div class=${'hora-in' + (bad ? ' bad' : '')}>
+    <select class="in mono" value=${h12} onChange=${(e) => emitir(e.target.value, min, pm)} aria-label="Hora">
+      <option value="">--</option>${horas.map((x) => html`<option value=${x}>${x}</option>`)}</select>
+    <span class="mono">:</span>
+    <select class="in mono" value=${min} onChange=${(e) => emitir(h12, e.target.value, pm)} aria-label="Minutos">
+      <option value="">--</option>${minutos.map((x) => html`<option value=${x}>${x}</option>`)}</select>
+    <div class="ampm">${[['AM', false], ['PM', true]].map(([t, v]) => html`<button type="button" class=${'btn sm ' + (pm === v ? 'primary' : 'ghost')}
+      onClick=${() => { setPm(v); if (h12 !== '') emitir(h12, min, v); }}>${t}</button>`)}</div>
+  </div>`;
 }
