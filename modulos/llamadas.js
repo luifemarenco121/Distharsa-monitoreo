@@ -4,10 +4,12 @@
 // La hora de inicio y de cierre la sigue poniendo el servidor, pero no se muestra aquí:
 // la usa la verificación de la supervisora.
 // También: llamadas en curso, devueltas por la supervisora y avance del día.
+// Paso 7: historial del cliente a la derecha (solo el resumen que deja la supervisora al
+// confirmar), confirmación de saldo, y la monitora edita su llamada hasta que la confirmen.
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
   Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES, Combo, FrecIn, frecOk
-, NumIn } from '../ui.js';
+, NumIn, etiquetaFrec } from '../ui.js';
 import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
@@ -100,7 +102,8 @@ function Nueva({ ctx, abiertas }) {
           <${Btn} variant="ghost" onClick=${() => setCli(null)}>Cambiar cliente<//>
         </div>
       </div>`}
-    <//>`;
+    <//>
+    ${cli && html`<${Historial} cliente=${cli.codigo} saldoHoy=${cli.saldo_sistema} />`}`;
 }
 
 function MisLlamadas({ ctx }) {
@@ -109,12 +112,14 @@ function MisLlamadas({ ctx }) {
     .eq('monitora_id', ctx.uid).eq('fecha', dia).order('inicio', { ascending: false })), [dia]);
   return html`<${Card} titulo="Mis llamadas" acciones=${html`<input class="in" type="date" value=${dia} onChange=${(e) => setDia(e.target.value)} />`} flush>
     <${Estado} c=${c}>${(l) => !l.length ? html`<${Vacio} titulo="Sin llamadas ese día" />` : html`<div class="scroll"><table>
-      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió</th><th>Estado</th><th>Revisión</th></tr></thead>
+      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió</th><th></th><th>Revisión</th></tr></thead>
       <tbody>${l.map((x) => html`<tr>
         <td class="mono">${hora(x.inicio)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}${x.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
         <td>${x.quien_atendio || '—'}</td>
-        <td>${x.estado === 'abierta' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Continuar<//>` : 'Cerrada'}</td>
-        <td><${Chip} tono=${{ confirmada: 'teal', devuelta: 'red', pendiente: '' }[x.revision]}>${x.revision}<//></td></tr>`)}</tbody></table></div>`}<//>
+        <td>${x.estado === 'abierta' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Continuar<//>`
+          : x.revision === 'confirmada' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Ver<//>`
+          : html`<${Btn} sm variant=${x.revision === 'devuelta' ? 'gold' : 'ghost'} onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Editar<//>`}</td>
+        <td><${Chip} tono=${{ confirmada: 'teal', devuelta: 'red', pendiente: '' }[x.revision]}>${x.estado === 'abierta' ? 'en curso' : x.revision === 'pendiente' ? 'en revisión (editable)' : x.revision}<//></td></tr>`)}</tbody></table></div>`}<//>
   <//>`;
 }
 
@@ -147,15 +152,16 @@ function desdeGuardado(ll, cli) {
   const p = ll.datos_autorizados || {};
   const form = p.form || { quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
     tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' };
+  const saldo = { resp: ll.saldo_respuesta || '', monto: ll.saldo_segun_cliente === null || ll.saldo_segun_cliente === undefined ? null : Number(ll.saldo_segun_cliente) };
   if (p.version === 2) {
-    return { form, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
+    return { form, saldo, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
       noNos: !!ll.no_nos_compra, nos: (p.nos_compra || []).map((x) => ({ ...x, _id: nuevoId() })),
       comp: (p.competencia || []).map((x) => ({ ...x, _id: nuevoId() })),
       acc: p.acciones || { precio: false, credito: false, baja: null } };
   }
   // llamadas guardadas con la pantalla anterior (con bot): se reacomodan
   const cons = p.consumo || [];
-  return { form, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
+  return { form, saldo, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
     noNos: !!ll.no_nos_compra,
     nos: cons.filter((x) => x.nos_compra === true).map((x) => ({ ...filaNos(), producto: x.producto, cantidad: x.cantidad, frecuencia: frecBase(x.frecuencia), unidad: x.unidad, precio: x.precio })),
     comp: cons.filter((x) => x.nos_compra !== true).map((x) => ({ ...filaComp(), proveedor: x.proveedor || '',
@@ -165,9 +171,13 @@ function desdeGuardado(ll, cli) {
 
 function Formulario({ ctx, d }) {
   const { ll, cli } = d;
-  const editable = ll.monitora_id === ctx.uid && (ll.estado === 'abierta' || ll.revision === 'devuelta');
+  // (paso 7) la dueña edita mientras la supervisora no confirme; confirmada = solo ver
+  const editable = ll.monitora_id === ctx.uid && ll.revision !== 'confirmada';
+  const cerradaEnRevision = ll.estado === 'cerrada' && ll.revision === 'pendiente';
   const ini = desdeGuardado(ll, cli);
   const [form, setForm] = useState(ini.form);
+  const [saldo, setSaldo] = useState(ini.saldo);
+  const saldoRef = ll.saldo_al_llamar !== null && ll.saldo_al_llamar !== undefined ? Number(ll.saldo_al_llamar) : Number(cli.saldo_sistema || 0);   // saldo del día en que se llamó
   const [bloques, setBloques] = useState(ini.bloques);
   const [nota, setNota] = useState(ini.nota);
   const [comentarios, setComentarios] = useState(ini.comentarios);
@@ -197,6 +207,8 @@ function Formulario({ ctx, d }) {
     if (t && t.requiere_detalle && !b.detalle.trim()) faltas.push('Detalle de "' + t.nombre + '"');
   });
   if (!noContesto) {
+    if (!saldo.resp) faltas.push('Confirmación de saldo: elija una opción');
+    if (saldo.resp === 'dio_saldo' && saldo.monto === null) faltas.push('Escriba el saldo que dice el cliente');
     if (!noNos && !nos.length) faltas.push('Registre lo que nos compra o marque "No nos compra nada"');
     if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); if (!frecOk(x.frecuencia)) faltas.push(`Nos compra, fila ${i + 1}: cada cuánto compra`); });
     comp.forEach((x, i) => {
@@ -226,6 +238,8 @@ function Formulario({ ctx, d }) {
     const limpia = (l) => l.map(({ _id, ...x }) => x);
     return {
       ...form, nota_original: nota, comentarios_cliente: '', no_nos_compra: !noContesto && noNos,
+      saldo_respuesta: noContesto ? null : saldo.resp || null,
+      saldo_segun_cliente: !noContesto && saldo.resp === 'dio_saldo' ? saldo.monto : null,
       datos_autorizados: { version: 2, form, bloques, nos_compra: limpia(nosFinal), competencia: limpia(compFinal), acciones: acc },
       bloques, consumo,
       baja: acc.baja && !d.bajaPrevia.length ? acc.baja : null
@@ -235,7 +249,7 @@ function Formulario({ ctx, d }) {
     setOcupado(true);
     try {
       const r = await accion(() => rpc('guardar_llamada', { p_llamada: ll.id, p_datos: datos(), p_cerrar: cerrar }),
-        cerrar ? (ll.revision === 'devuelta' ? 'Llamada corregida y reenviada a revisión' : 'Llamada cerrada') : 'Borrador guardado');
+        cerrar ? (ll.revision === 'devuelta' ? 'Llamada corregida y reenviada a revisión' : cerradaEnRevision ? 'Cambios guardados' : 'Llamada cerrada') : 'Borrador guardado');
       if (!cerrar) { setOcupado(false); return; }
       const bloque = r.bloques && r.bloques[0] ? r.bloques[0].id : '';
       const base = { llamada: ll.id, bloque, cliente: ll.cliente };
@@ -243,18 +257,18 @@ function Formulario({ ctx, d }) {
       if (pPrecio && ctx.tiene('sol_precio')) return ctx.navegar('sol-precio', { ...base, luego: pCredito && ctx.tiene('sol_credito') ? 'credito' : '' });
       if (pCredito && ctx.tiene('sol_credito')) return ctx.navegar('sol-credito', base);
       if (ll.revision === 'devuelta') return ctx.navegar('llamadas', { tab: 'devueltas' });
+      if (cerradaEnRevision) return ctx.navegar('llamadas', { tab: 'hoy' });
       ctx.navegar('llamadas', { tab: 'nueva' });
     } catch (e) { setOcupado(false); }
   }
 
-  if (!editable) {
-    return html`<${Pagina} titulo="Llamada"><${Banner} tipo="warn">Esta llamada ya está cerrada y en revisión; no se puede editar.<//>
-      <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas')}>Volver<//><//>`;
-  }
+  if (!editable) return html`<${VistaLlamada} ctx=${ctx} d=${d} ini=${ini} saldoRef=${saldoRef} />`;
   const otroBloque = (t) => (d.bloques.find((x) => x.codigo === t) || {});
   return html`<${Pagina} titulo=${cli.nombre} texto=${`Código ${cli.codigo} · ${cli.categoria} · ruta ${cli.ruta || '—'}`}>
     ${ll.revision === 'devuelta' && html`<${Banner} tipo="error"><b>Devuelta por ${ll.revisado_por_nombre}:</b> ${ll.revision_motivo}<br/>Corrija y pulse "Corregir y reenviar".<//>`}
+    ${cerradaEnRevision && html`<${Banner} tipo="info">Esta llamada ya está cerrada y espera la revisión de la supervisora. Puede corregirla hasta que la confirme.<//>`}
     ${ll.fuera_de_cartera && html`<${Banner} tipo="warn">Cliente fuera de su cartera: la llamada queda marcada.<//>`}
+    <div class="llamada-cols"><div class="llamada-main">
     <div class="stats">
       <${StatC} k="Saldo en sistema" v=${dinero(cli.saldo_sistema)} />
       <${StatC} k="Límite de crédito" v=${dinero(cli.limite_credito)} />
@@ -286,8 +300,11 @@ function Formulario({ ctx, d }) {
       </div>
     <//>
 
-    ${noContesto ? html`<${Banner} tipo="info">No contestó: no se piden compras. Marque el tipo de gestión, anote lo necesario y cierre.<//>` : html`
-    <${Card} eyebrow="2" titulo="Lo que nos compra a nosotros"
+    ${noContesto ? html`<${Banner} tipo="info">No contestó: no se piden compras ni saldo. Marque el tipo de gestión, anote lo necesario y cierre.<//>` : html`
+    <${Card} eyebrow="2" titulo="Confirmación de saldo">
+      <${SaldoConf} saldo=${saldo} setSaldo=${setSaldo} saldoRef=${saldoRef} />
+    <//>
+    <${Card} eyebrow="3" titulo="Lo que nos compra a nosotros"
       acciones=${!noNos && html`<${Btn} sm variant="ghost" onClick=${() => setNos((l) => l.concat([filaNos()]))}>+ Agregar producto<//>`}>
       <label class=${'nonos' + (noNos ? ' on' : '')}><input type="checkbox" checked=${noNos}
         onChange=${(e) => setNoNos(e.target.checked)} /> No nos compra nada</label>
@@ -302,7 +319,7 @@ function Formulario({ ctx, d }) {
       </div>`)}
     <//>
 
-    <${Card} eyebrow="3" titulo="A quién le compra (competencia)"
+    <${Card} eyebrow="4" titulo="A quién le compra (competencia)"
       acciones=${html`<${Btn} sm variant="ghost" onClick=${() => setComp((l) => l.concat([filaComp()]))}>+ Agregar proveedor<//>`}>
       ${!comp.length && html`<div class="muted small">Si le compra a otro proveedor, pulse "+ Agregar proveedor" (una fila por cada uno).</div>`}
       ${comp.map((x, i) => html`<div class="compra-fila comp" key=${x._id}>
@@ -327,7 +344,7 @@ function Formulario({ ctx, d }) {
       </div>`)}
     <//>`}
 
-    <${Card} eyebrow="4" titulo="Notas de la llamada">
+    <${Card} eyebrow="5" titulo="Notas de la llamada">
       <textarea class="in nota-in" placeholder="Lo que habló con el cliente: comentarios, quejas, pedidos, avisos" value=${nota} onInput=${(e) => setNota(e.target.value)}></textarea>
     <//>
 
@@ -350,12 +367,99 @@ function Formulario({ ctx, d }) {
 
     ${faltas.length > 0 && html`<${Banner} tipo="warn"><b>Antes de cerrar:</b> ${faltas.join(' · ')}<//>`}
     <div class="actions">
-      <${Btn} onClick=${() => guardar(true)} disabled=${ocupado || faltas.length > 0}>${ll.revision === 'devuelta' ? 'Corregir y reenviar' : 'Cerrar llamada'}<//>
+      <${Btn} onClick=${() => guardar(true)} disabled=${ocupado || faltas.length > 0}>${ll.revision === 'devuelta' ? 'Corregir y reenviar' : cerradaEnRevision ? 'Guardar cambios' : 'Cerrar llamada'}<//>
       ${ll.estado === 'abierta' && html`<${Btn} variant="ghost" onClick=${() => guardar(false)} disabled=${ocupado}>Guardar borrador<//>`}
-      <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas', { tab: 'curso' })}>Salir sin guardar<//>
+      <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas', { tab: ll.estado === 'abierta' ? 'curso' : ll.revision === 'devuelta' ? 'devueltas' : 'hoy' })}>Salir sin guardar<//>
+    </div>
+    </div>
+    <aside class="llamada-hist"><${Historial} cliente=${cli.codigo} actual=${ll.id} saldoHoy=${cli.saldo_sistema} /></aside>
     </div>
   <//>`;
 }
 const StatC = ({ k, v }) => html`<div class="stat"><div class="k">${k}</div><div class="v" style="font-size:18px">${v}</div></div>`;
 const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor || ''} onChange=${(e) => onChange(e.target.value || null)}>
   <option value="">—</option>${UNIDADES.map((u) => html`<option value=${u}>${u}</option>`)}</select>`;
+
+// =====================================================================
+// Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
+// =====================================================================
+const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
+function Diferencia({ cliente, sistema }) {
+  if (cliente === null || cliente === undefined) return null;
+  const dif = Math.round((Number(cliente) - Number(sistema || 0)) * 100) / 100;
+  if (Math.abs(dif) < 0.01) return html`<${Chip} tono="teal">Cuadra con el sistema<//>`;
+  return html`<${Chip} tono="red">${dif > 0 ? 'Cliente dice ' + dinero(dif) + ' más' : 'Cliente dice ' + dinero(-dif) + ' menos'}<//>`;
+}
+function SaldoConf({ saldo, setSaldo, saldoRef }) {
+  return html`<div class="saldo-conf">
+    <div class="saldo-sis"><div class="k">Saldo en sistema</div><div class="v mono">${dinero(saldoRef)}</div></div>
+    <div>
+      <label class="lbl">¿Qué saldo dice el cliente? <span class="req">*</span></label>
+      <${Seg} opciones=${SALDO_OPC} valor=${saldo.resp} mal=${!saldo.resp} onChange=${(v) => setSaldo((s) => ({ ...s, resp: v }))} />
+      <div class="hint">Pregúntele cuánto cree que debe, sin decirle antes la cifra del sistema.</div>
+    </div>
+    ${saldo.resp === 'dio_saldo' && html`<div>
+      <label class="lbl">Saldo según el cliente ($) <span class="req">*</span></label>
+      <${NumIn} cls=${'in mono' + (saldo.monto === null ? ' bad' : '')} valor=${saldo.monto ?? ''} onNum=${(n) => setSaldo((s) => ({ ...s, monto: n }))} />
+      <div style="margin-top:6px"><${Diferencia} cliente=${saldo.monto} sistema=${saldoRef} /></div>
+    </div>`}
+  </div>`;
+}
+export function textoSaldo(h) {
+  if (h.saldo_respuesta === 'dio_saldo') return html`Saldo según cliente <b class="mono">${dinero(h.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(h.saldo_al_llamar)}</span> <${Diferencia} cliente=${h.saldo_segun_cliente} sistema=${h.saldo_al_llamar} />`;
+  if (h.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
+  if (h.saldo_respuesta === 'no_pregunto') return 'No se preguntó el saldo';
+  return '';
+}
+/* Historial: lo único que se ve de llamadas anteriores es el resumen de la supervisora */
+function Historial({ cliente, actual, saldoHoy }) {
+  const c = useCarga(() => rpc('historial_cliente', { p_cliente: cliente, p_limite: 15 }), [cliente]);
+  return html`<section class="card hist-card">
+    <header><div><div class="eyebrow">HISTORIAL DEL CLIENTE</div><h3>Llamadas anteriores</h3></div></header>
+    <div class="body flush"><${Estado} c=${c}>${(l) => {
+      const otras = l.filter((h) => h.id !== actual);
+      if (!otras.length) return html`<div class="empty" style="padding:22px 16px">Primera llamada registrada a este cliente.</div>`;
+      return html`<div class="hist-lista">${otras.map((h) => html`<div class="hist-item" key=${h.id}>
+        <div class="hist-top"><b>${fecha(h.fecha)}</b> <span class="muted">${hora(h.inicio)}</span> · ${h.propia ? 'usted' : h.monitora}
+          ${h.quien_atendio && h.quien_atendio !== 'Cliente' ? html` · <span class="muted">${h.quien_atendio}</span>` : ''}</div>
+        ${h.revision === 'confirmada'
+          ? html`<div class="hist-resumen">${h.resumen}</div>`
+          : html`<div class="hist-pend">${h.revision === 'devuelta' ? 'Devuelta para corregir' : 'En revisión'}: la supervisora aún no deja el resumen.</div>`}
+        ${h.saldo_respuesta && html`<div class="hist-saldo">${textoSaldo(h)}</div>`}
+      </div>`)}</div>`;
+    }}<//></div>
+  </section>`;
+}
+/* Llamada confirmada: solo lectura */
+function VistaLlamada({ ctx, d, ini, saldoRef }) {
+  const { ll, cli } = d;
+  const prod = (cod) => { const p = d.productos.find((x) => x.codigo === cod); return p ? p.codigo + ' · ' + p.nombre : cod || '—'; };
+  const actor = (cod) => { const a = d.actores.find((x) => x.codigo === cod); return a ? a.nombre || a.codigo : cod || '—'; };
+  const nomBloque = (t) => (d.bloques.find((x) => x.codigo === t) || {}).nombre || t;
+  const propia = ll.monitora_id === ctx.uid;
+  return html`<${Pagina} titulo=${cli.nombre} texto=${`Código ${cli.codigo} · llamada del ${fecha(ll.fecha)} ${hora(ll.inicio)} · ${ll.monitora_nombre}`}>
+    <${Banner} tipo=${ll.revision === 'confirmada' ? 'ok' : 'warn'}>${ll.revision === 'confirmada'
+      ? html`Confirmada por <b>${ll.revisado_por_nombre}</b> el ${fecha(ll.revisado_en)}: ya no se puede editar, solo ver.`
+      : propia ? 'Esta llamada no se puede editar.' : 'Esta llamada es de otra monitora: solo se puede ver.'}<//>
+    <div class="llamada-cols"><div class="llamada-main">
+    ${ll.resumen_supervisora && html`<${Card} eyebrow="SUPERVISORA" titulo="Resumen para la próxima llamada"><div class="hist-resumen" style="margin:0">${ll.resumen_supervisora}</div><//>`}
+    <${Card} titulo="Lo que se registró">
+      <div class="dl">
+        <div><div class="k">Atendió</div><div class="v">${ll.quien_atendio || '—'}${ll.tercero_nombre ? ' · ' + ll.tercero_nombre : ''}</div></div>
+        <div><div class="k">Teléfono</div><div class="v mono">${ll.telefono_contacto || '—'}</div></div>
+        <div><div class="k">Gestión</div><div class="v">${ini.bloques.map((b) => nomBloque(b.tipo) + (b.detalle ? ' (' + b.detalle + ')' : '')).join(' · ') || '—'}</div></div>
+        <div><div class="k">Saldo</div><div class="v">${textoSaldo({ ...ll, saldo_al_llamar: saldoRef }) || '—'}</div></div>
+      </div>
+      ${ll.quien_atendio !== 'No contestó' && html`<div class="block">
+        <div class="k lbl">Nos compra</div>
+        ${ll.no_nos_compra ? html`<div>No nos compra nada.</div>` : !ini.nos.length ? html`<div class="muted">—</div>` : html`<ul class="vista-lista">${ini.nos.map((x) => html`<li>${prod(x.producto)} · ${num(x.cantidad)} · ${etiquetaFrec(x.frecuencia)}${x.precio ? ' · ' + dinero(x.precio) : ''}</li>`)}</ul>`}
+        <div class="k lbl" style="margin-top:12px">Competencia</div>
+        ${!ini.comp.length ? html`<div class="muted">—</div>` : html`<ul class="vista-lista">${ini.comp.map((x) => html`<li>${x.proveedor === 'otro' ? x.proveedor_otro : actor(x.proveedor)} · ${x.que === 'otro' ? x.que_otro : x.que.startsWith('p:') ? prod(x.que.slice(2)) : x.que.slice(2)} · ${num(x.cantidad)} · ${etiquetaFrec(x.frecuencia)}${x.precio ? ' · ' + dinero(x.precio) : ''}</li>`)}</ul>`}
+      </div>`}
+      ${ll.nota_original && html`<div class="block"><div class="k lbl">Notas de la llamada</div><div class="nota-vista">${ll.nota_original}</div></div>`}
+    <//>
+    <div class="actions"><${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas', { tab: 'hoy' })}>Volver<//></div>
+    </div>
+    <aside class="llamada-hist"><${Historial} cliente=${cli.codigo} actual=${ll.id} /></aside></div>
+  <//>`;
+}

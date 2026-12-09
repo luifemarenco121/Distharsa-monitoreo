@@ -98,6 +98,16 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - "Cada cuánto" obligatorio por producto en la llamada (nos compra y competencia) y en la solicitud de precio, con opción "Otro" de texto libre (se guarda como `otro:cada 3 días`).
 - Pruebas: 109 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
 
+## Paso 7 (2026-12-09): notificaciones, historial, saldo, reportes
+
+- SQL: pegar `15_parche_paso7.sql` en el SQL Editor (se puede pegar más de una vez).
+- Campana abajo a la derecha en todos los módulos (tabla `notificaciones`, la llenan triggers del servidor; se consulta cada 30 s y al cambiar de pantalla).
+- Llamada: historial del cliente a la derecha (RPC `historial_cliente`: solo el resumen de la supervisora), confirmación de saldo obligatoria (Dio un saldo / No sabe / No se preguntó) con diferencia contra el sistema.
+- La monitora edita su llamada hasta que la supervisora la confirma; confirmada = solo ver.
+- Verificación: resumen para la próxima llamada (máx. 400, obligatorio para confirmar), botón "Copiar notas", columna Saldo. Si la monitora cambió la llamada mientras se revisaba, la confirmación no pasa.
+- Personal: pestaña "Reportes de las monitoras" (y Empleados → "Reportes registrados"): corregir o rechazar con motivo; la monitora recibe la notificación.
+- Pruebas: 132 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
@@ -108,9 +118,9 @@ Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new
 4. **Gloria · Autorizar precios (3 min).** Aprobar un producto con precio, rechazar otro con motivo. Comprobar que no puede tocar nada que ella haya pedido.
 5. **Diana · Autorizar crédito (2 min).** Aprobar con monto 1200, instancia DCC.
 6. **Jennifer · Seguimiento (2 min).** Solicitud de precio → Seguimiento → "Cliente enterado". Solicitud de crédito → Mis solicitudes: debe decir aprobada.
-7. **Gloria · Verificación (4 min).** Ver la llamada → Devolver con motivo. **Jennifer** → Llamadas → Devueltas → abrir → "Corregir y reenviar" (no debe volver a abrir precio ni crédito). **Gloria** → Confirmar.
+7. **Gloria · Verificación (4 min).** Ver la llamada → Devolver con motivo. **Jennifer** → Llamadas → Devueltas → abrir → "Corregir y reenviar" (no debe volver a abrir precio ni crédito). **Gloria** → escribir el resumen → Confirmar. **Jennifer**: la campana avisa y la llamada queda solo para ver; en una llamada nueva al mismo cliente el resumen sale a la derecha.
 8. **Nuria · Baja (2 min).** Llamada a un cliente de la ruta 097 → marcar "Baja de cliente" con motivo → cerrar. **Gloria** → Bajas → Aprobar; pestaña Reactivar → reactivarlo con motivo.
-9. **Karina · Personal (2 min).** Reporte de personal → Llegada tarde (exige hora) → registrar: sale el N° 1. **Gloria** → Empleados → Acciones → Anular con motivo.
+9. **Karina · Personal (2 min).** Reporte de personal → Llegada tarde (exige hora) → registrar: sale el N° 1. **Gloria** → Reporte de personal → "Reportes de las monitoras" → Rechazar con motivo. **Karina**: la campana muestra el rechazo.
 10. **Gloria · Exportar (1 min).** Rango de hoy → Descargar Excel: 6 hojas.
 11. **Gloria · Catálogos (1 min).** Agregar una marca de prueba, darle su equivalencia y desactivarla.
 

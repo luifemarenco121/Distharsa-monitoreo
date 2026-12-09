@@ -1,7 +1,9 @@
 // Módulo PERSONAL: reportar acciones (rep_personal) con correlativo del
 // servidor, y mantenimiento de empleados con baja lógica y anulación de
 // acciones con motivo (empleados).
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo } from '../ui.js';
+// Paso 7: la supervisora (módulo empleados) ve los reportes de las monitoras, los
+// corrige o los rechaza con motivo; a la monitora le llega la notificación.
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Modal, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 export default function Personal({ ctx, vista }) {
@@ -20,7 +22,12 @@ function Reportar({ ctx }) {
   const [f, setF] = useState(vacio);
   const [ok, setOk] = useState(null);
   const [ocupado, setOcupado] = useState(false);
+  const revisa = ctx.tiene('empleados');
+  const tab = revisa ? ctx.params.tab || 'nuevo' : 'nuevo';
   return html`<${Pagina} titulo="Reporte de personal" texto="El número de acción lo asigna el servidor, sin huecos.">
+    ${revisa && html`<${Tabs} valor=${tab} onChange=${(t) => ctx.navegar('personal', { tab: t })} opciones=${[
+      { id: 'nuevo', label: 'Nuevo reporte' }, { id: 'todos', label: 'Reportes de las monitoras' }]} />`}
+    ${tab === 'todos' ? html`<${Revisar} ctx=${ctx} titulo="Reportes de las monitoras" />` : html`
     <${Estado} c=${base}>${({ empleados, tipos }) => {
       const t = tipos.find((x) => x.codigo === f.tipo);
       const faltas = [];
@@ -53,23 +60,92 @@ function Reportar({ ctx }) {
         <div class="row" style="margin-top:14px"><${Btn} disabled=${ocupado || faltas.length > 0} onClick=${guardar}>Registrar acción<//></div>
       <//>`;
     }}<//>
-    <${Card} titulo="Mis reportes" flush><${Estado} c=${mias}>${(l) => !l.length ? html`<${Vacio} titulo="Sin reportes" />` : html`<${TablaAcciones} l=${l} />`}<//><//>
+    <${Card} titulo="Mis reportes" flush><${Estado} c=${mias}>${(l) => !l.length ? html`<${Vacio} titulo="Sin reportes" />` : html`<${TablaAcciones} l=${l} />`}<//><//>`}
   <//>`;
 }
 
-function TablaAcciones({ l, onAnular }) {
+function TablaAcciones({ l, onAnular, onEditar }) {
   return html`<div class="scroll"><table><thead><tr><th>N°</th><th>Fecha</th><th>Empleado</th><th>Tipo</th><th>Detalle</th><th>Reportó</th><th></th></tr></thead>
-    <tbody>${l.map((a) => html`<tr style=${a.anulada ? 'opacity:.55' : ''}>
+    <tbody>${l.map((a) => html`<tr class=${a.anulada ? 'rechazado' : ''}>
       <td class="mono">${a.numero}</td><td>${fecha(a.fecha)}</td><td>${a.empleado_nombre}<div class="sub">${a.area || ''}</div></td>
-      <td>${a.tipo_nombre}${a.hora ? ' (' + horaTxt(a.hora) + ')' : ''}</td><td>${a.detalle || ''}</td><td>${a.reportado_por_nombre}<div class="sub">${fechaHora(a.creado_en)}</div></td>
-      <td>${a.anulada ? html`<${Chip} tono="red">anulada<//><div class="sub">${a.motivo_anulacion}</div>` : onAnular ? html`<${Btn} sm variant="danger" onClick=${() => onAnular(a)}>Anular<//>` : ''}</td></tr>`)}</tbody></table></div>`;
+      <td>${a.tipo_nombre}${a.hora ? ' (' + horaTxt(a.hora) + ')' : ''}</td><td>${a.detalle || ''}
+        ${a.editado_por && html`<div class="sub">Corregido por ${a.editado_por_nombre} · ${fechaHora(a.editado_en)}</div>`}</td>
+      <td>${a.reportado_por_nombre}<div class="sub">${fechaHora(a.creado_en)}</div></td>
+      <td>${a.anulada ? html`<${Chip} tono="red">rechazado<//><div class="sub">${a.anulada_por_nombre ? a.anulada_por_nombre + ': ' : ''}${a.motivo_anulacion}</div>`
+        : html`<div class="row" style="gap:6px;flex-wrap:nowrap">${onEditar && html`<${Btn} sm variant="ghost" onClick=${() => onEditar(a)}>Editar<//>`}
+          ${onAnular && html`<${Btn} sm variant="danger" onClick=${() => onAnular(a)}>Rechazar<//>`}</div>`}</td></tr>`)}</tbody></table></div>`;
+}
+
+/* Supervisora: ver, corregir y rechazar reportes (de las monitoras y propios) */
+function Revisar({ ctx, titulo }) {
+  const [quien, setQuien] = useState('');
+  const [ver, setVer] = useState('activos');
+  const c = useCarga(() => q(sb.from('v_acciones_personal').select('*').order('numero', { ascending: false }).limit(300)), []);
+  const [anular, setAnular] = useState(null);
+  const [editar, setEditar] = useState(null);
+  return html`<${Estado} c=${c}>${(l) => {
+    const personas = [...new Map(l.map((a) => [a.reportado_por, a.reportado_por_nombre])).entries()];
+    const f = l.filter((a) => (!quien || a.reportado_por === quien) && (ver === 'todos' || (ver === 'rechazados') === a.anulada));
+    return html`<${Card} titulo=${titulo + ' · ' + f.length} flush acciones=${html`
+      <div style="min-width:200px"><${Combo} valor=${quien} label="Reportó" opciones=${[{ v: '', t: 'Todas las personas' }].concat(personas.map(([v, t]) => ({ v, t })))} onChange=${setQuien} /></div>
+      <select class="in" style="width:auto" value=${ver} onChange=${(e) => setVer(e.target.value)}><option value="activos">Vigentes</option><option value="rechazados">Rechazados</option><option value="todos">Todos</option></select>`}>
+      ${!f.length ? html`<${Vacio} titulo="Sin reportes con ese filtro" />` : html`<${TablaAcciones} l=${f} onAnular=${setAnular} onEditar=${setEditar} />`}
+      ${anular && html`<${ModalTexto} titulo=${'Rechazar reporte N° ' + anular.numero} etiqueta=${'Motivo (le llega a ' + anular.reportado_por_nombre + ')'} boton="Rechazar" variante="danger"
+        onCancelar=${() => setAnular(null)} onAceptar=${async (t) => {
+          await accion(() => q(sb.from('acciones_personal').update({ anulada: true, motivo_anulacion: t }).eq('id', anular.id).select('id')), 'Reporte rechazado: se avisó a ' + anular.reportado_por_nombre);
+          setAnular(null); c.recargar();
+        }} />`}
+      ${editar && html`<${EditarReporte} a=${editar} onCancelar=${() => setEditar(null)} onListo=${() => { setEditar(null); c.recargar(); }} />`}
+    <//>`;
+  }}<//>`;
+}
+
+function EditarReporte({ a, onCancelar, onListo }) {
+  const base = useCarga(async () => ({
+    empleados: await q(sb.from('empleados').select('id, nombre, area').eq('activo', true).order('nombre')),
+    tipos: await catalogo('tipos_accion')
+  }), []);
+  const [f, setF] = useState({ empleado_id: String(a.empleado_id), fecha: a.fecha, tipo: a.tipo, hora: a.hora ? a.hora.slice(0, 5) : '', detalle: a.detalle || '' });
+  const [ocupado, setOcupado] = useState(false);
+  return html`<${Modal} kicker=${'Reportó ' + a.reportado_por_nombre} titulo=${'Corregir reporte N° ' + a.numero} onClose=${onCancelar} ancho="640">
+    <${Estado} c=${base}>${({ empleados, tipos }) => {
+      const t = tipos.find((x) => x.codigo === f.tipo);
+      const faltas = [];
+      if (!f.empleado_id) faltas.push('Empleado');
+      if (!f.tipo) faltas.push('Tipo');
+      if (t && t.requiere_hora && !f.hora) faltas.push('Hora');
+      if (t && t.requiere_detalle && !f.detalle.trim()) faltas.push('Detalle');
+      async function guardar() {
+        setOcupado(true);
+        try {
+          await accion(() => q(sb.from('acciones_personal').update({
+            empleado_id: Number(f.empleado_id), fecha: f.fecha, tipo: f.tipo, hora: f.hora || null, detalle: f.detalle.trim() || null
+          }).eq('id', a.id).select('id')), 'Reporte corregido: se avisó a ' + a.reportado_por_nombre);
+          onListo();
+        } catch (e) { setOcupado(false); }
+      }
+      return html`<div class="grid">
+          <${Campo} label="Empleado" req cls="full"><${BuscadorLista} items=${empleados} valor=${f.empleado_id} placeholder="Buscar empleado"
+            extra=${(e) => e.area || ''} onElegir=${(e) => setF({ ...f, empleado_id: String(e.id) })} /><//>
+          <${Campo} label="Fecha" req><input class="in" type="date" max=${hoyISO()} value=${f.fecha} onInput=${(e) => setF({ ...f, fecha: e.target.value })} /><//>
+          <${Campo} label="Tipo" req><${Combo} valor=${f.tipo} label="Tipo" opciones=${tipos.map((x) => ({ v: x.codigo, t: x.nombre }))} onChange=${(v) => setF({ ...f, tipo: v })} /><//>
+          ${t && t.requiere_hora && html`<${Campo} label="Hora" req><${HoraIn} valor=${f.hora} bad=${!f.hora} onHora=${(v) => setF({ ...f, hora: v })} /><//>`}
+          <${Campo} cls="full" label="Detalle" req=${t && t.requiere_detalle}><textarea class="in" rows="3" value=${f.detalle} onInput=${(e) => setF({ ...f, detalle: e.target.value })}></textarea><//>
+        </div>
+        ${faltas.length > 0 && html`<div class="hint warn" style="margin-top:10px">Falta: ${faltas.join(' · ')}</div>`}
+        <div class="row end" style="margin-top:14px">
+          <${Btn} variant="ghost" onClick=${onCancelar}>Cancelar<//>
+          <${Btn} disabled=${ocupado || faltas.length > 0} onClick=${guardar}>Guardar corrección<//>
+        </div>`;
+    }}<//>
+  <//>`;
 }
 
 function Empleados({ ctx }) {
   const [tab, setTab] = useState('empleados');
   return html`<${Pagina} titulo="Empleados" texto="Catálogo de toda la empresa. No se borran: se dan de baja.">
-    <${Tabs} valor=${tab} onChange=${setTab} opciones=${[{ id: 'empleados', label: 'Empleados' }, { id: 'acciones', label: 'Acciones registradas' }]} />
-    ${tab === 'empleados' ? html`<${Catalogo} />` : html`<${Acciones} />`}
+    <${Tabs} valor=${tab} onChange=${setTab} opciones=${[{ id: 'empleados', label: 'Empleados' }, { id: 'acciones', label: 'Reportes registrados' }]} />
+    ${tab === 'empleados' ? html`<${Catalogo} />` : html`<${Revisar} ctx=${ctx} titulo="Reportes registrados" />`}
   <//>`;
 }
 
@@ -120,17 +196,4 @@ function Catalogo() {
               ${e.activo ? html`<${Btn} sm variant="danger" onClick=${() => activar(e, false)}>Dar de baja<//>` : html`<${Btn} sm variant="ghost" onClick=${() => activar(e, true)}>Reactivar<//>`}</div></td></tr>`)}</tbody></table></div>
       <//>`;
     }}<//>`;
-}
-
-function Acciones() {
-  const c = useCarga(() => q(sb.from('v_acciones_personal').select('*').order('numero', { ascending: false }).limit(300)), []);
-  const [anular, setAnular] = useState(null);
-  return html`<${Card} titulo="Acciones registradas" flush>
-    <${Estado} c=${c}>${(l) => !l.length ? html`<${Vacio} />` : html`<${TablaAcciones} l=${l} onAnular=${setAnular} />`}<//>
-    ${anular && html`<${ModalTexto} titulo=${'Anular acción N° ' + anular.numero} etiqueta="Motivo de la anulación" boton="Anular" variante="danger"
-      onCancelar=${() => setAnular(null)} onAceptar=${async (t) => {
-        await accion(() => q(sb.from('acciones_personal').update({ anulada: true, motivo_anulacion: t }).eq('id', anular.id).select('id')), 'Acción anulada');
-        setAnular(null); c.recargar();
-      }} />`}
-  <//>`;
 }

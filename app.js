@@ -1,7 +1,7 @@
 // Distharsa Monitoreo · enrutador, sesión y menú.
 // El menú se arma SOLO con los módulos que el usuario tiene en usuario_modulos.
 // Ocultar no es seguridad: si alguien fuerza la URL de un módulo, RLS le niega los datos.
-import { html, render, useState, useEffect, Toasts, Btn, Campo, Banner, toast } from './ui.js';
+import { html, render, useState, useEffect, Toasts, Btn, Campo, Banner, toast, Notificaciones } from './ui.js';
 import { sb, cargarSesion, mensajeError } from './supabase-client.js';
 
 /* Cada entrada: módulos que la habilitan (basta uno), archivo y vista */
@@ -129,6 +129,7 @@ function Shell({ ses, onSalir, onCambiar }) {
       ${Comp && actual && html`<${Comp} key=${actual.id} ctx=${ctx} vista=${actual.vista} />`}
     </main>
     <${Toasts} />
+    <${Notificaciones} uid=${ses.uid} />
   </div>`;
 }
 

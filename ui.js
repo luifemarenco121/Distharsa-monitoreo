@@ -386,3 +386,74 @@ export function FrecIn({ valor, onChange, amb, label = 'Cada cuánto' }) {
     <button type="button" class="frec-lista" title="Volver a la lista" onClick=${() => onChange('')}>▾</button>
   </div>`;
 }
+
+// ---------------------------------------------------------------- notificaciones (paso 7)
+/* Campana abajo a la derecha, en todos los módulos. Las notificaciones las crea el
+   servidor (triggers z_notif_*); aquí solo se leen y se marcan como leídas.
+   Se consultan cada 30 s y al cambiar de pantalla (sin tiempo real: más simple y gratis). */
+const tiempoRel = (v) => {
+  const s = Math.max(0, (Date.now() - new Date(v).getTime()) / 1000);
+  if (s < 60) return 'hace un momento';
+  if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';
+  if (s < 86400) return 'hace ' + Math.floor(s / 3600) + ' h';
+  return fechaHora(v);
+};
+export function Notificaciones({ uid }) {
+  const [lista, setLista] = useState([]);
+  const [abierto, setAbierto] = useState(false);
+  const [soloNuevas, setSoloNuevas] = useState(true);
+  const previas = useRef(null);
+  async function cargar() {
+    try {
+      const l = await q(sb.from('notificaciones').select('id, tipo, titulo, texto, ruta, leida, creada')
+        .eq('usuario_id', uid).order('creada', { ascending: false }).limit(40));
+      const ids = new Set(l.filter((x) => !x.leida).map((x) => x.id));
+      if (previas.current) {
+        const nuevas = l.filter((x) => !x.leida && !previas.current.has(x.id));
+        if (nuevas.length === 1) toast('🔔 ' + nuevas[0].titulo, 'warn');
+        else if (nuevas.length > 1) toast('🔔 Tiene ' + nuevas.length + ' notificaciones nuevas', 'warn');
+      }
+      previas.current = ids;
+      setLista(l);
+    } catch (e) { /* sin conexión: se reintenta en el próximo ciclo */ }
+  }
+  useEffect(() => {
+    previas.current = null;
+    cargar();
+    const t = setInterval(cargar, 30000);
+    const f = () => setTimeout(cargar, 800);
+    window.addEventListener('hashchange', f);
+    return () => { clearInterval(t); window.removeEventListener('hashchange', f); };
+  }, [uid]);
+  const sinLeer = lista.filter((x) => !x.leida);
+  const vistas = soloNuevas ? sinLeer : lista;
+  async function abrir(n) {
+    if (!n.leida) {
+      setLista((l) => l.map((x) => (x.id === n.id ? { ...x, leida: true } : x)));
+      try { await q(sb.from('notificaciones').update({ leida: true }).eq('id', n.id).select('id')); } catch (e) { /* se verá en el próximo ciclo */ }
+    }
+    if (n.ruta) { setAbierto(false); location.hash = '#/' + n.ruta; }
+  }
+  async function todas() {
+    setLista((l) => l.map((x) => ({ ...x, leida: true })));
+    await accion(() => q(sb.from('notificaciones').update({ leida: true }).eq('usuario_id', uid).eq('leida', false).select('id')));
+  }
+  return html`<div class="notif">
+    ${abierto && html`<div class="notif-panel" role="dialog" aria-label="Notificaciones">
+      <header><b>Notificaciones</b>
+        <div class="row" style="gap:6px">
+          <${Seg} mini opciones=${[{ v: 'n', l: 'Sin leer' }, { v: 't', l: 'Todas' }]} valor=${soloNuevas ? 'n' : 't'} onChange=${(v) => setSoloNuevas(v !== 't')} />
+          <button class="close" title="Cerrar" onClick=${() => setAbierto(false)}>×</button></div></header>
+      <div class="notif-lista">
+        ${!vistas.length ? html`<div class="empty" style="padding:26px 14px">${soloNuevas ? 'No tiene notificaciones pendientes.' : 'Sin notificaciones.'}</div>`
+          : vistas.map((n) => html`<button key=${n.id} class=${'notif-item ' + (n.leida ? 'leida ' : '') + (/rechaz|devuelta/.test(n.tipo) ? 'mala' : /aprob|confirm/.test(n.tipo) ? 'buena' : '')} onClick=${() => abrir(n)}>
+            <div class="t">${n.titulo}</div>${n.texto && html`<div class="x">${n.texto}</div>`}<div class="w">${tiempoRel(n.creada)}</div></button>`)}
+      </div>
+      ${sinLeer.length > 0 && html`<footer><button onClick=${todas}>Marcar todas como leídas</button></footer>`}
+    </div>`}
+    <button class=${'notif-btn' + (sinLeer.length ? ' hay' : '')} title="Notificaciones" aria-label=${'Notificaciones: ' + sinLeer.length + ' sin leer'} onClick=${() => { setAbierto(!abierto); if (!abierto) cargar(); }}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      ${sinLeer.length > 0 && html`<span class="notif-n">${sinLeer.length > 99 ? '99+' : sinLeer.length}</span>`}
+    </button>
+  </div>`;
+}

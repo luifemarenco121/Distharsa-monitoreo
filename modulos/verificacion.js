@@ -1,13 +1,36 @@
 // Módulo VERIFICACIÓN (Gloria): meta diaria por monitora, filtros de llamadas
 // cortas y fuera de cartera, nota original contra lo autorizado, y
 // Confirmar / Devolver con motivo. Nadie verifica su propia llamada.
+// Paso 7: al confirmar, la supervisora escribe el resumen (lo único que verán las
+// monitoras en el historial del cliente) y ve el saldo que dijo el cliente.
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Modal, ModalTexto, Estado, useCarga, accion,
   dinero, num, hora, fecha, fechaHora, duracion, etiquetaFrec
-, Combo } from '../ui.js';
+, Combo, toast } from '../ui.js';
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
+const RESUMEN_MAX = 400;
+const difSaldo = (l) => Math.round((Number(l.saldo_segun_cliente) - Number(l.saldo_al_llamar || 0)) * 100) / 100;
+function chipSaldo(l) {
+  if (l.saldo_respuesta === 'dio_saldo') {
+    const d = difSaldo(l);
+    return Math.abs(d) < 0.01 ? html`<${Chip} tono="teal">cuadra<//>` : html`<${Chip} tono="red">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}<//>`;
+  }
+  if (l.saldo_respuesta === 'no_sabe') return html`<span class="small muted">no sabe</span>`;
+  if (l.saldo_respuesta === 'no_pregunto') return html`<span class="small muted">no se preguntó</span>`;
+  return html`<span class="small muted">—</span>`;
+}
+function textoSaldo(l) {
+  if (l.saldo_respuesta === 'dio_saldo') {
+    const d = difSaldo(l);
+    return html`Cliente dice <b class="mono">${dinero(l.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(l.saldo_al_llamar)}</span>
+      ${Math.abs(d) < 0.01 ? html` <${Chip} tono="teal">cuadra<//>` : html` <${Chip} tono="red">diferencia ${dinero(Math.abs(d))} ${d > 0 ? 'de más' : 'de menos'}<//>`}`;
+  }
+  if (l.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
+  if (l.saldo_respuesta === 'no_pregunto') return 'No se preguntó';
+  return '—';
+}
 
 export default function Verificacion({ ctx }) {
   const [dia, setDia] = useState(hoyISO());
@@ -51,13 +74,14 @@ export default function Verificacion({ ctx }) {
         </div>
         <${Card} titulo=${lista.length + ' llamada(s)'} flush>
           ${!lista.length ? html`<${Vacio} titulo="Nada con esos filtros" />` : html`<div class="scroll"><table>
-            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Revisión</th><th></th></tr></thead>
+            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Saldo</th><th>Revisión</th><th></th></tr></thead>
             <tbody>${lista.map((l) => {
               return html`<tr>
                 <td class="mono">${hora(l.inicio)}</td><td>${l.monitora_nombre}</td>
                 <td>${l.cliente_nombre}<div class="sub">${l.cliente} · ruta ${l.ruta || '—'}${l.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
                 <td class="mono" style=${l.duracion_seg < b.minimo ? 'color:var(--amber);font-weight:700' : ''}>${duracion(l.duracion_seg)}</td>
                 <td>${l.quien_atendio || '—'}</td>
+                <td>${chipSaldo(l)}</td>
                 <td><${Chip} tono=${TONO[l.revision]}>${l.revision}<//>${l.veces_devuelta ? html`<div class="sub">devuelta ${l.veces_devuelta}×</div>` : ''}</td>
                 <td><${Btn} sm variant="ghost" onClick=${() => setVer(l)}>Ver<//></td></tr>`;
             })}</tbody></table></div>`}
@@ -75,11 +99,46 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
   const nuestras = (cons.datos || []).filter((c) => c.nos_compra);
   const competencia = (cons.datos || []).filter((c) => !c.nos_compra);
   const propia = l.monitora_id === ctx.uid;
+  const [resumen, setResumen] = useState(l.resumen_supervisora || '');
+  const resumenOk = resumen.trim().length > 0 && resumen.length <= RESUMEN_MAX;
   async function revisar(revision, motivo) {
-    const r = await accion(() => q(sb.from('llamadas').update({ revision, revision_motivo: motivo || null }).eq('id', l.id).select('id')),
-      revision === 'confirmada' ? 'Llamada confirmada' : 'Llamada devuelta a la monitora');
-    if (!r.length) throw new Error('No se pudo actualizar.');
+    const cambios = { revision, revision_motivo: motivo || null };
+    if (revision === 'confirmada') cambios.resumen_supervisora = resumen.trim();
+    // si la monitora cambió la llamada mientras se revisaba, no se confirma a ciegas
+    // rango de 1 ms: algunos servidores devuelven la hora sin microsegundos
+    const t = new Date(l.actualizado), desde = t.toISOString(), hasta = new Date(t.getTime() + 1).toISOString();
+    const r = await accion(() => q(sb.from('llamadas').update(cambios).eq('id', l.id).gte('actualizado', desde).lt('actualizado', hasta).select('id')));
+    if (!r.length) {
+      toast('La monitora modificó esta llamada mientras usted la revisaba. Se recargó la lista: ábrala de nuevo.', 'warn', 8000);
+      return onListo();
+    }
+    toast(revision === 'confirmada' ? 'Llamada confirmada' : 'Llamada devuelta a la monitora');
     onListo();
+  }
+  // texto de la llamada para pegarlo en Gemini (o donde Gloria haga el resumen)
+  function textoParaCopiar() {
+    const lin = [`Cliente: ${l.cliente} · ${l.cliente_nombre}`, `Llamada del ${fechaHora(l.inicio)} · monitora ${l.monitora_nombre}`,
+      `Atendió: ${l.quien_atendio || '—'}${l.tercero_nombre ? ' (' + l.tercero_nombre + ')' : ''}`];
+    if (l.saldo_respuesta === 'dio_saldo') lin.push(`Saldo: el cliente dice ${dinero(l.saldo_segun_cliente)}; sistema ${dinero(l.saldo_al_llamar)}`);
+    else if (l.saldo_respuesta === 'no_sabe') lin.push('Saldo: el cliente no lo supo');
+    if (l.no_nos_compra) lin.push('Nos compra: nada');
+    else if (nuestras.length) lin.push('Nos compra: ' + nuestras.map((c) => `${c.producto} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
+    if (competencia.length) lin.push('Competencia: ' + competencia.map((c) => `${c.proveedor || c.proveedor_otro || '?'} ${c.marca_competencia || c.producto || c.marca_otra || ''} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
+    lin.push('', 'Notas de la monitora:', l.nota_original || '(sin notas)');
+    return lin.join('\n');
+  }
+  async function copiar() {
+    const t = textoParaCopiar();
+    try { await navigator.clipboard.writeText(t); }
+    catch (e) {   // algunos navegadores o marcos no dejan usar el portapapeles moderno
+      const a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0';
+      document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove();
+    }
+    toast('Notas copiadas: péguelas en Gemini y luego pegue aquí el resumen');
+  }
+  async function guardarResumen() {
+    const r = await accion(() => q(sb.from('llamadas').update({ resumen_supervisora: resumen.trim() }).eq('id', l.id).select('id')), 'Resumen actualizado');
+    if (r.length) onListo();
   }
   return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${l.cliente_nombre} onClose=${onClose} ancho="980">
     <div class="dl">
@@ -89,11 +148,14 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
       <div><div class="k">Bloques</div><div class="v">${(da.bloques || []).map((b) => b.tipo + (b.detalle ? ': ' + b.detalle : '')).join(', ') || '—'}</div></div>
       <div><div class="k">Cartera</div><div class="v">${l.fuera_de_cartera ? 'Fuera de cartera' : 'Propia'}</div></div>
       <div><div class="k">Revisión</div><div class="v"><${Chip} tono=${TONO[l.revision]}>${l.revision}<//></div></div>
+      <div style="grid-column:span 2"><div class="k">Confirmación de saldo</div><div class="v">${textoSaldo(l)}</div></div>
+      ${l.actualizado && l.cierre && new Date(l.actualizado) - new Date(l.cierre) > 60000 && html`<div><div class="k">Corregida por la monitora</div><div class="v">${fechaHora(l.actualizado)}</div></div>`}
     </div>
     ${l.revision_motivo && html`<div class="block"><${Banner} tipo="warn">Último motivo de devolución: ${l.revision_motivo}<//></div>`}
     <div class="dos block">
       <div>
-        <div class="kv">Notas de la llamada</div>
+        <div class="row" style="justify-content:space-between;align-items:center"><div class="kv">Notas de la llamada</div>
+          <${Btn} sm variant="ghost" onClick=${copiar}>Copiar notas<//></div>
         <div class="note pre">${l.nota_original || '(sin notas)'}</div>
         ${l.comentarios_cliente && html`<div class="note pre" style="margin-top:8px">${l.comentarios_cliente}</div>`}
       </div>
@@ -112,10 +174,23 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
         ${(extra.datos || []).map((a) => html`<div class="hint"><b>${a.tipo}:</b> ${a.texto}</div>`)}
       </div>
     </div>
+    ${!propia && html`<div class="block resumen-sup">
+      <label class="lbl">Resumen para la próxima llamada ${l.revision !== 'confirmada' ? html`<span class="req">*</span>` : ''}</label>
+      <textarea class="in" rows="3" maxlength=${RESUMEN_MAX} placeholder="Solo lo importante: compromisos de pago, a qué hora llamar, reclamos pendientes, precios ofrecidos…"
+        value=${resumen} onInput=${(e) => setResumen(e.target.value)}></textarea>
+      <div class="row" style="justify-content:space-between;margin-top:6px">
+        <div class="hint" style="margin:0">Es lo ÚNICO que verán las monitoras de esta llamada en el historial del cliente.</div>
+        <div class="row" style="gap:10px"><${Btn} sm variant="ghost" onClick=${() => setResumen('Sin novedades')}>Sin novedades<//>
+          <span class=${'mono small ' + (resumen.length > RESUMEN_MAX - 40 ? 'warn-txt' : 'muted')}>${resumen.length}/${RESUMEN_MAX}</span></div>
+      </div>
+    </div>`}
     <div class="row end" style="margin-top:20px">
       ${propia && html`<span class="propia">Es su propia llamada: no puede verificarla</span>`}
+      ${!propia && l.revision !== 'confirmada' && !resumenOk && html`<span class="small muted">Escriba el resumen para poder confirmar</span>`}
       <${Btn} variant="danger" disabled=${propia} onClick=${() => setDevolver(true)}>Devolver con motivo<//>
-      <${Btn} disabled=${propia || l.revision === 'confirmada'} onClick=${() => revisar('confirmada')}>Confirmar<//>
+      ${l.revision === 'confirmada'
+        ? html`<${Btn} disabled=${propia || !resumenOk || resumen.trim() === (l.resumen_supervisora || '')} onClick=${guardarResumen}>Guardar resumen<//>`
+        : html`<${Btn} disabled=${propia || !resumenOk} onClick=${() => revisar('confirmada')}>Confirmar<//>`}
     </div>
     ${devolver && html`<${ModalTexto} titulo="Devolver llamada" etiqueta="¿Qué debe corregir la monitora?" boton="Devolver" variante="danger"
       onCancelar=${() => setDevolver(false)} onAceptar=${(t) => revisar('devuelta', t)} />`}
