@@ -1,7 +1,7 @@
 // Módulo BAJAS (aut_baja): aprobar/rechazar bajas reportadas en llamadas y
 // reactivar un cliente dado de baja por error (RPC reactivar_cliente, solo
 // Supervisora o Gerencia). La baja original nunca se borra.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, BuscadorCliente, dinero, fechaHora } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, BuscadorCliente, dinero, fechaHora, BotonEliminar, esSupervision } from '../ui.js';
 import { sb, q, rpc } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
@@ -32,7 +32,8 @@ function Pendientes({ ctx }) {
       return html`<div class="sol"><div><div class="who">${b.cliente_nombre}</div>
           <div class="meta">${b.cliente} · ruta ${b.ruta || '—'} · reportó ${b.reportado_por_nombre} ${fechaHora(b.creado_en)}</div>
           <div class="prods"><b>${b.motivo_nombre}</b>${b.detalle ? ' — ' + b.detalle : ''}</div></div>
-        <div class="right">${propia ? html`<span class="propia">Usted la reportó: no puede resolverla</span>` : html`<div class="row">
+        <div class="right">${(propia || esSupervision(ctx)) && html`<${BotonEliminar} tipo="baja" id=${b.id} que=${'la baja de ' + b.cliente_nombre} onListo=${c.recargar} />`}
+          ${propia ? html`<span class="propia">Usted la reportó: no puede resolverla</span>` : html`<div class="row">
           <${Btn} sm variant="danger" onClick=${() => setRech(b)}>Rechazar<//>
           <${Btn} sm onClick=${() => resolver(b, 'aprobada')}>Aprobar baja<//></div>`}</div></div>`;
     })}</div>`}

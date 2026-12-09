@@ -3,7 +3,7 @@
 // acciones con motivo (empleados).
 // Paso 7: la supervisora (módulo empleados) ve los reportes de las monitoras, los
 // corrige o los rechaza con motivo; a la monitora le llega la notificación.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Modal, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Modal, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo, BotonEliminar, esSupervision } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 export default function Personal({ ctx, vista }) {
@@ -60,20 +60,21 @@ function Reportar({ ctx }) {
         <div class="row" style="margin-top:14px"><${Btn} disabled=${ocupado || faltas.length > 0} onClick=${guardar}>Registrar acción<//></div>
       <//>`;
     }}<//>
-    <${Card} titulo="Mis reportes" flush><${Estado} c=${mias}>${(l) => !l.length ? html`<${Vacio} titulo="Sin reportes" />` : html`<${TablaAcciones} l=${l} />`}<//><//>`}
+    <${Card} titulo="Mis reportes" flush><${Estado} c=${mias}>${(l) => !l.length ? html`<${Vacio} titulo="Sin reportes" />` : html`<${TablaAcciones} l=${l} puedeEliminar=${(a) => !a.anulada && !a.editado_por} onEliminado=${mias.recargar} />`}<//><//>`}
   <//>`;
 }
 
-function TablaAcciones({ l, onAnular, onEditar }) {
+function TablaAcciones({ l, onAnular, onEditar, puedeEliminar, onEliminado }) {
   return html`<div class="scroll"><table><thead><tr><th>N°</th><th>Fecha</th><th>Empleado</th><th>Tipo</th><th>Detalle</th><th>Reportó</th><th></th></tr></thead>
     <tbody>${l.map((a) => html`<tr class=${a.anulada ? 'rechazado' : ''}>
       <td class="mono">${a.numero}</td><td>${fecha(a.fecha)}</td><td>${a.empleado_nombre}<div class="sub">${a.area || ''}</div></td>
       <td>${a.tipo_nombre}${a.hora ? ' (' + horaTxt(a.hora) + ')' : ''}</td><td>${a.detalle || ''}
         ${a.editado_por && html`<div class="sub">Corregido por ${a.editado_por_nombre} · ${fechaHora(a.editado_en)}</div>`}</td>
       <td>${a.reportado_por_nombre}<div class="sub">${fechaHora(a.creado_en)}</div></td>
-      <td>${a.anulada ? html`<${Chip} tono="red">rechazado<//><div class="sub">${a.anulada_por_nombre ? a.anulada_por_nombre + ': ' : ''}${a.motivo_anulacion}</div>`
-        : html`<div class="row" style="gap:6px;flex-wrap:nowrap">${onEditar && html`<${Btn} sm variant="ghost" onClick=${() => onEditar(a)}>Editar<//>`}
-          ${onAnular && html`<${Btn} sm variant="danger" onClick=${() => onAnular(a)}>Rechazar<//>`}</div>`}</td></tr>`)}</tbody></table></div>`;
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${a.anulada ? html`<div><${Chip} tono="red">rechazado<//><div class="sub">${a.anulada_por_nombre ? a.anulada_por_nombre + ': ' : ''}${a.motivo_anulacion}</div></div>`
+        : html`${onEditar && html`<${Btn} sm variant="ghost" onClick=${() => onEditar(a)}>Editar<//>`}
+          ${onAnular && html`<${Btn} sm variant="danger" onClick=${() => onAnular(a)}>Rechazar<//>`}`}
+          ${puedeEliminar && puedeEliminar(a) && html`<${BotonEliminar} tipo="accion" id=${a.id} que=${'el reporte N° ' + a.numero} onListo=${onEliminado} />`}</div></td></tr>`)}</tbody></table></div>`;
 }
 
 /* Supervisora: ver, corregir y rechazar reportes (de las monitoras y propios) */
@@ -89,7 +90,7 @@ function Revisar({ ctx, titulo }) {
     return html`<${Card} titulo=${titulo + ' · ' + f.length} flush acciones=${html`
       <div style="min-width:200px"><${Combo} valor=${quien} label="Reportó" opciones=${[{ v: '', t: 'Todas las personas' }].concat(personas.map(([v, t]) => ({ v, t })))} onChange=${setQuien} /></div>
       <select class="in" style="width:auto" value=${ver} onChange=${(e) => setVer(e.target.value)}><option value="activos">Vigentes</option><option value="rechazados">Rechazados</option><option value="todos">Todos</option></select>`}>
-      ${!f.length ? html`<${Vacio} titulo="Sin reportes con ese filtro" />` : html`<${TablaAcciones} l=${f} onAnular=${setAnular} onEditar=${setEditar} />`}
+      ${!f.length ? html`<${Vacio} titulo="Sin reportes con ese filtro" />` : html`<${TablaAcciones} l=${f} onAnular=${setAnular} onEditar=${setEditar} puedeEliminar=${() => esSupervision(ctx)} onEliminado=${c.recargar} />`}
       ${anular && html`<${ModalTexto} titulo=${'Rechazar reporte N° ' + anular.numero} etiqueta=${'Motivo (le llega a ' + anular.reportado_por_nombre + ')'} boton="Rechazar" variante="danger"
         onCancelar=${() => setAnular(null)} onAceptar=${async (t) => {
           await accion(() => q(sb.from('acciones_personal').update({ anulada: true, motivo_anulacion: t }).eq('id', anular.id).select('id')), 'Reporte rechazado: se avisó a ' + anular.reportado_por_nombre);

@@ -108,6 +108,15 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Personal: pestaña "Reportes de las monitoras" (y Empleados → "Reportes registrados"): corregir o rechazar con motivo; la monitora recibe la notificación.
 - Pruebas: 132 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
 
+## Paso 8 (2026-12-09): contado, eliminar, última compra, artículos
+
+- SQL: pegar `16_parche_paso8.sql` (requiere 15; se puede pegar más de una vez; NO volver a pegar 15 después de 16).
+- Saldo: opción "Contado" (sin monto).
+- Notificaciones cada 15 s y al volver a la pestaña. Gloria recibe aviso por cada llamada cerrada y por cada corregida. La lista de Verificación se actualiza sola.
+- Eliminar (llamadas, solicitudes de precio y crédito, bajas pendientes, reportes): la dueña mientras nadie lo haya resuelto/confirmado; después solo Supervisora o Gerencia. Desaparece de todo, pero queda una copia en el menú "Eliminados" (solo Supervisora y Gerencia): qué era, quién, cuándo y motivo. Si el motivo es "Me equivoqué de cliente" se cambia solo el código.
+- Cargar datos → "Clientes, ventas y artículos": HIST.DBF + HISTOLD.DBF guardan la última compra de cada cliente (precio con IVA: factura con "-" ya trae IVA, sin guion × 1.13) y prellenan "Lo que nos compra" en cada llamada nueva. INV08.DBF agrega al catálogo los artículos que falten.
+- Pruebas: 164 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf, t_paso8 OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

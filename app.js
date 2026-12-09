@@ -16,6 +16,7 @@ export const MENU = [
   { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'CLIENTE.DBF y precios', archivo: 'cargas.js' },
   { id: 'personal', modulos: ['rep_personal'], label: 'Reporte de personal', sub: 'acciones', archivo: 'personal.js', vista: 'reportar' },
   { id: 'empleados', modulos: ['empleados'], label: 'Empleados', sub: 'catálogo y anulaciones', archivo: 'personal.js', vista: 'empleados' },
+  { id: 'eliminados', modulos: ['verificacion_llamadas'], roles: ['supervisora', 'gerencia'], label: 'Eliminados', sub: 'quién borró qué', archivo: 'eliminados.js' },
   { id: 'exportar', modulos: ['export'], label: 'Exportar', sub: 'Excel por fechas', archivo: 'exportar.js' },
   { id: 'catalogos', modulos: ['diccionario'], label: 'Catálogos', sub: 'productos, marcas, distribuidores', archivo: 'catalogos.js' },
   { id: 'usuarios', modulos: ['asignacion_modulos'], label: 'Usuarios y módulos', sub: 'accesos', archivo: 'asignacion.js' },
@@ -83,7 +84,7 @@ function Shell({ ses, onSalir, onCambiar }) {
   const [ruta, setRuta] = useState(leerRuta());
   const [Comp, setComp] = useState(null);
   const [errorMod, setErrorMod] = useState('');
-  const items = MENU.filter((m) => m.modulos.some((x) => ses.modulos.has(x)));
+  const items = MENU.filter((m) => m.modulos.some((x) => ses.modulos.has(x)) && (!m.roles || m.roles.includes(ses.perfil.rol)));
   useEffect(() => {
     const f = () => setRuta(leerRuta());
     window.addEventListener('hashchange', f);

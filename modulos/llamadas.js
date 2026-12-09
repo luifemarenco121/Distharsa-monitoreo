@@ -9,7 +9,7 @@
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
   Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES, Combo, FrecIn, frecOk
-, NumIn, etiquetaFrec } from '../ui.js';
+, NumIn, etiquetaFrec, ModalEliminar, esSupervision } from '../ui.js';
 import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
@@ -41,7 +41,8 @@ export default function Llamadas({ ctx }) {
     ${tab === 'curso' && html`<${Estado} c=${abiertas}>${(l) => html`<${Card} titulo="Llamadas sin cerrar" flush>
       ${!l.length ? html`<${Vacio} titulo="No tiene llamadas abiertas" />` : html`<div class="sol-list">${l.map((x) => html`
         <div class="sol"><div><div class="who">${x.cliente_nombre}</div><div class="meta">${x.cliente} · iniciada ${fecha(x.fecha)} ${hora(x.inicio)}</div></div>
-          <div class="right"><${Btn} sm onClick=${() => navegar('llamadas', { llamada: x.id })}>Continuar<//></div></div>`)}</div>`}
+          <div class="right"><${Btn} sm onClick=${() => navegar('llamadas', { llamada: x.id })}>Continuar<//>
+            <${BotonEliminar} x=${x} onListo=${abiertas.recargar} /></div></div>`)}</div>`}
     <//>`}<//>`}
     ${tab === 'devueltas' && html`<${Estado} c=${devueltas}>${(l) => html`<${Card} titulo="Devueltas por la supervisora" flush>
       ${!l.length ? html`<${Vacio} titulo="Nada devuelto" texto="Cuando Gloria devuelva una llamada, aparece aquí con el motivo." />` : html`<div class="sol-list">${l.map((x) => html`
@@ -118,7 +119,8 @@ function MisLlamadas({ ctx }) {
         <td>${x.quien_atendio || '—'}</td>
         <td>${x.estado === 'abierta' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Continuar<//>`
           : x.revision === 'confirmada' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Ver<//>`
-          : html`<${Btn} sm variant=${x.revision === 'devuelta' ? 'gold' : 'ghost'} onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Editar<//>`}</td>
+          : html`<${Btn} sm variant=${x.revision === 'devuelta' ? 'gold' : 'ghost'} onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Editar<//>`}
+          ${(x.revision !== 'confirmada' || esSupervision(ctx)) && html` <${BotonEliminar} x=${x} onListo=${c.recargar} />`}</td>
         <td><${Chip} tono=${{ confirmada: 'teal', devuelta: 'red', pendiente: '' }[x.revision]}>${x.estado === 'abierta' ? 'en curso' : x.revision === 'pendiente' ? 'en revisión (editable)' : x.revision}<//></td></tr>`)}</tbody></table></div>`}<//>
   <//>`;
 }
@@ -141,15 +143,21 @@ function Editor({ ctx, id }) {
       ctx.tiene('sol_precio') ? q(sb.from('solicitudes_precio').select('id').eq('llamada_id', id)) : [],
       ctx.tiene('sol_credito') ? q(sb.from('solicitudes_credito').select('id').eq('llamada_id', id)) : []
     ]);
-    return { ll, cli, productos, marcas, actores: actores.filter((a) => a.codigo !== 'DISTHARSA'), bloques, motivos, bajaPrevia,
+    const uc = await q(sb.from('ultima_compra').select('*').eq('cliente', ll.cliente).maybeSingle());
+    return { ll, cli, productos, marcas, actores: actores.filter((a) => a.codigo !== 'DISTHARSA'), bloques, motivos, bajaPrevia, uc,
       yaPrecio: precioPrevio.length > 0, yaCredito: creditoPrevio.length > 0 };
   }, [id]);
-  return html`<${Estado} c=${c}>${(d) => html`<${Formulario} ctx=${ctx} d=${d} />`}<//>`;
+  return html`<${Estado} c=${c}>${(d) => html`<${Formulario} key=${d.ll.cliente} ctx=${ctx} d=${d} onRecargar=${c.recargar} />`}<//>`;
 }
 
 /* Lo guardado antes (borrador o llamada devuelta) → estado de la pantalla */
-function desdeGuardado(ll, cli) {
+function desdeGuardado(ll, cli, uc) {
   const p = ll.datos_autorizados || {};
+  // (paso 8) llamada nueva: lo que nos compra arranca con su última compra (HIST/HISTOLD)
+  if (!ll.datos_autorizados && ll.estado === 'abierta' && uc && (uc.productos || []).length) {
+    p.version = 2;
+    p.nos_compra = uc.productos.map((x) => ({ producto: x.producto, cantidad: x.cantidad, frecuencia: '', unidad: null, precio: x.precio, de_hist: true }));
+  }
   const form = p.form || { quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
     tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' };
   const saldo = { resp: ll.saldo_respuesta || '', monto: ll.saldo_segun_cliente === null || ll.saldo_segun_cliente === undefined ? null : Number(ll.saldo_segun_cliente) };
@@ -169,12 +177,13 @@ function desdeGuardado(ll, cli) {
     acc: p.acciones ? { precio: !!p.acciones.precio, credito: !!p.acciones.credito, baja: p.acciones.baja || null } : { precio: false, credito: false, baja: null } };
 }
 
-function Formulario({ ctx, d }) {
+function Formulario({ ctx, d, onRecargar }) {
   const { ll, cli } = d;
   // (paso 7) la dueña edita mientras la supervisora no confirme; confirmada = solo ver
   const editable = ll.monitora_id === ctx.uid && ll.revision !== 'confirmada';
   const cerradaEnRevision = ll.estado === 'cerrada' && ll.revision === 'pendiente';
-  const ini = desdeGuardado(ll, cli);
+  const ini = desdeGuardado(ll, cli, d.uc);
+  const [eliminar, setEliminar] = useState(false);
   const [form, setForm] = useState(ini.form);
   const [saldo, setSaldo] = useState(ini.saldo);
   const saldoRef = ll.saldo_al_llamar !== null && ll.saldo_al_llamar !== undefined ? Number(ll.saldo_al_llamar) : Number(cli.saldo_sistema || 0);   // saldo del día en que se llamó
@@ -309,6 +318,8 @@ function Formulario({ ctx, d }) {
       <label class=${'nonos' + (noNos ? ' on' : '')}><input type="checkbox" checked=${noNos}
         onChange=${(e) => setNoNos(e.target.checked)} /> No nos compra nada</label>
       ${noNos && nos.length > 0 && html`<div class="hint warn">Las ${nos.length} fila(s) escritas no se guardarán mientras esté marcado "No nos compra nada".</div>`}
+      ${d.uc && html`<div class="uc-info">Última compra según el sistema: <b>${fecha(d.uc.fecha)}</b>${(d.uc.facturas || []).length ? ' · factura ' + d.uc.facturas.join(', ') : ''} · precios con IVA.
+        ${nos.some((x) => x.de_hist) ? ' Se llenó solo: confirme con el cliente cantidades y cada cuánto.' : ''}</div>`}
       ${!noNos && !nos.length && html`<div class="muted small">Sin productos. Pulse "+ Agregar producto" o marque "No nos compra nada".</div>`}
       ${!noNos && nos.map((x, i) => html`<div class="compra-fila" key=${x._id}>
         <${Campo} label=${'Producto ' + (i + 1)}><${SelProducto} valor=${x.producto} productos=${d.productos} amb=${!x.producto} onChange=${(v) => cambiarNos(x._id, { producto: v })} /><//>
@@ -370,7 +381,11 @@ function Formulario({ ctx, d }) {
       <${Btn} onClick=${() => guardar(true)} disabled=${ocupado || faltas.length > 0}>${ll.revision === 'devuelta' ? 'Corregir y reenviar' : cerradaEnRevision ? 'Guardar cambios' : 'Cerrar llamada'}<//>
       ${ll.estado === 'abierta' && html`<${Btn} variant="ghost" onClick=${() => guardar(false)} disabled=${ocupado}>Guardar borrador<//>`}
       <${Btn} variant="ghost" onClick=${() => ctx.navegar('llamadas', { tab: ll.estado === 'abierta' ? 'curso' : ll.revision === 'devuelta' ? 'devueltas' : 'hoy' })}>Salir sin guardar<//>
+      <span style="flex:1"></span>
+      <${Btn} variant="danger" onClick=${() => setEliminar(true)}>Eliminar llamada<//>
     </div>
+    ${eliminar && html`<${ModalEliminar} tipo="llamada" id=${ll.id} que="esta llamada" cambiarCliente
+      onCancelar=${() => setEliminar(false)} onListo=${(r) => { setEliminar(false); if (r === 'cambiado') onRecargar(); else ctx.navegar('llamadas', { tab: 'hoy' }); }} />`}
     </div>
     <aside class="llamada-hist"><${Historial} cliente=${cli.codigo} actual=${ll.id} saldoHoy=${cli.saldo_sistema} /></aside>
     </div>
@@ -383,7 +398,7 @@ const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor
 // =====================================================================
 // Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
 // =====================================================================
-const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
+const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'contado', l: 'Contado' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
 function Diferencia({ cliente, sistema }) {
   if (cliente === null || cliente === undefined) return null;
   const dif = Math.round((Number(cliente) - Number(sistema || 0)) * 100) / 100;
@@ -407,6 +422,7 @@ function SaldoConf({ saldo, setSaldo, saldoRef }) {
 }
 export function textoSaldo(h) {
   if (h.saldo_respuesta === 'dio_saldo') return html`Saldo según cliente <b class="mono">${dinero(h.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(h.saldo_al_llamar)}</span> <${Diferencia} cliente=${h.saldo_segun_cliente} sistema=${h.saldo_al_llamar} />`;
+  if (h.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
   if (h.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
   if (h.saldo_respuesta === 'no_pregunto') return 'No se preguntó el saldo';
   return '';
@@ -462,4 +478,12 @@ function VistaLlamada({ ctx, d, ini, saldoRef }) {
     </div>
     <aside class="llamada-hist"><${Historial} cliente=${cli.codigo} actual=${ll.id} /></aside></div>
   <//>`;
+}
+
+/* (paso 8) eliminar o corregir el cliente desde las listas */
+function BotonEliminar({ x, onListo }) {
+  const [abrir, setAbrir] = useState(false);
+  return html`<${Btn} sm variant="ghost" title="Eliminar o cambiar el cliente" onClick=${() => setAbrir(true)}>Eliminar<//>
+    ${abrir && html`<${ModalEliminar} tipo="llamada" id=${x.id} que=${'la llamada a ' + x.cliente_nombre} cambiarCliente
+      onCancelar=${() => setAbrir(false)} onListo=${() => { setAbrir(false); onListo(); }} />`}`;
 }

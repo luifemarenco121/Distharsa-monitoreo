@@ -439,3 +439,4 @@ tr.muted td{color:var(--muted)}
 .resumen-sup{background:var(--gold-soft);border:1px solid #EBD8B8;border-radius:8px;padding:12px 14px}
 tr.rechazado td{opacity:.6}
 tr.rechazado td:last-child{opacity:1}
+.uc-info{margin:0 0 12px;padding:8px 12px;background:var(--teal-soft);border-left:3px solid var(--teal);border-radius:4px;font-size:13px}

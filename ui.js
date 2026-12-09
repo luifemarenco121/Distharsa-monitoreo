@@ -1,6 +1,6 @@
 // Componentes y utilidades de interfaz compartidos (htm + preact, sin build)
 import { html, render, useState, useEffect, useMemo, useRef, useCallback } from './vendor/htm-preact-3.1.1.js';
-import { sb, q, ZONA } from './supabase-client.js';
+import { sb, q, rpc, ZONA } from './supabase-client.js';
 
 export { html, render, useState, useEffect, useMemo, useRef, useCallback };
 
@@ -390,7 +390,7 @@ export function FrecIn({ valor, onChange, amb, label = 'Cada cuánto' }) {
 // ---------------------------------------------------------------- notificaciones (paso 7)
 /* Campana abajo a la derecha, en todos los módulos. Las notificaciones las crea el
    servidor (triggers z_notif_*); aquí solo se leen y se marcan como leídas.
-   Se consultan cada 30 s y al cambiar de pantalla (sin tiempo real: más simple y gratis). */
+   Se consultan cada 15 s, al cambiar de pantalla y al volver a la pestaña (sin tiempo real: más simple y gratis). */
 const tiempoRel = (v) => {
   const s = Math.max(0, (Date.now() - new Date(v).getTime()) / 1000);
   if (s < 60) return 'hace un momento';
@@ -420,10 +420,13 @@ export function Notificaciones({ uid }) {
   useEffect(() => {
     previas.current = null;
     cargar();
-    const t = setInterval(cargar, 30000);
+    const t = setInterval(cargar, 15000);                     // (paso 8) cada 15 s
     const f = () => setTimeout(cargar, 800);
+    const v = () => { if (document.visibilityState === 'visible') cargar(); };   // al volver a la pestaña
     window.addEventListener('hashchange', f);
-    return () => { clearInterval(t); window.removeEventListener('hashchange', f); };
+    document.addEventListener('visibilitychange', v);
+    window.addEventListener('focus', v);
+    return () => { clearInterval(t); window.removeEventListener('hashchange', f); document.removeEventListener('visibilitychange', v); window.removeEventListener('focus', v); };
   }, [uid]);
   const sinLeer = lista.filter((x) => !x.leida);
   const vistas = soloNuevas ? sinLeer : lista;
@@ -456,4 +459,53 @@ export function Notificaciones({ uid }) {
       ${sinLeer.length > 0 && html`<span class="notif-n">${sinLeer.length > 99 ? '99+' : sinLeer.length}</span>`}
     </button>
   </div>`;
+}
+
+// ---------------------------------------------------------------- eliminar (paso 8)
+/* Elimina una llamada, solicitud, baja o reporte vía RPC eliminar_registro: sale de
+   todas las pantallas y queda una copia (con quién, cuándo y el motivo) que solo ven
+   Supervisora y Gerencia en "Eliminados". En una llamada con el cliente equivocado
+   se ofrece cambiar el código en vez de borrarla. */
+export const esSupervision = (ctx) => ctx && ctx.yo && ['supervisora', 'gerencia'].includes(ctx.yo.rol);
+const MOTIVOS_ELIMINAR = [{ v: 'error', l: 'La hice por error' }, { v: 'repetida', l: 'Está repetida' }, { v: 'otro', l: 'Otro motivo' }];
+export function ModalEliminar({ tipo, id, que, cambiarCliente, onListo, onCancelar }) {
+  const [motivo, setMotivo] = useState('');
+  const [cli, setCli] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+  const opciones = (cambiarCliente ? [{ v: 'cliente', l: 'Me equivoqué de cliente' }] : []).concat(MOTIVOS_ELIMINAR);
+  async function eliminar() {
+    setOcupado(true);
+    const m = opciones.find((o) => o.v === motivo);
+    try { await accion(() => rpc('eliminar_registro', { p_tipo: tipo, p_id: String(id), p_motivo: m ? m.l : null }), 'Eliminado'); onListo('eliminado'); }
+    catch (e) { setOcupado(false); }
+  }
+  async function cambiar() {
+    setOcupado(true);
+    try { await accion(() => rpc('cambiar_cliente_llamada', { p_llamada: id, p_cliente: cli.codigo }), 'Cliente cambiado a ' + cli.codigo + ' · ' + cli.nombre); onListo('cambiado'); }
+    catch (e) { setOcupado(false); }
+  }
+  return html`<${Modal} kicker="ELIMINAR" titulo=${'Eliminar ' + que} onClose=${onCancelar} ancho="600">
+    <label class="lbl">¿Por qué la elimina? <span class="req">*</span></label>
+    <${Seg} opciones=${opciones} valor=${motivo} mal=${!motivo} onChange=${(v) => { setMotivo(v); setCli(null); }} />
+    ${motivo === 'cliente' && html`<div class="block">
+      <div class="hint" style="margin-top:0">No hace falta borrarla: elija el cliente correcto y se le cambia solo el código. Se actualizan los datos del cliente (saldo, ruta) en la llamada y en sus solicitudes.</div>
+      <div style="margin-top:10px"><${BuscadorCliente} onElegir=${setCli} placeholder="Cliente correcto: escriba código o nombre" /></div>
+      ${cli && html`<div class="banner ok" style="margin-top:10px"><div>Cliente correcto: <b>${cli.codigo} · ${cli.nombre}</b></div></div>`}
+      <div class="row end" style="margin-top:14px">
+        <${Btn} variant="ghost" onClick=${onCancelar}>Cancelar<//>
+        <${Btn} disabled=${!cli || ocupado} onClick=${cambiar}>Cambiar el cliente<//>
+      </div></div>`}
+    ${motivo && motivo !== 'cliente' && html`<div class="block">
+      <div class="banner warn"><div>Desaparece de todas las pantallas${tipo === 'llamada' ? ', junto con las solicitudes que salieron de ella' : ''}. No se puede deshacer. La supervisora ve en "Eliminados" quién lo borró y por qué.</div></div>
+      <div class="row end" style="margin-top:14px">
+        <${Btn} variant="ghost" onClick=${onCancelar}>Cancelar<//>
+        <${Btn} variant="danger" disabled=${ocupado} onClick=${eliminar}>Eliminar<//>
+      </div></div>`}
+  <//>`;
+}
+export function BotonEliminar({ tipo, id, que, cambiarCliente, onListo, label = 'Eliminar' }) {
+  const [abrir, setAbrir] = useState(false);
+  return html`<${Btn} sm variant="ghost" onClick=${() => setAbrir(true)}>${label}<//>
+    ${abrir && html`<${ModalEliminar} tipo=${tipo} id=${id} que=${que} cambiarCliente=${cambiarCliente}
+      onCancelar=${() => setAbrir(false)} onListo=${(r) => { setAbrir(false); onListo && onListo(r); }} />`}`;
 }

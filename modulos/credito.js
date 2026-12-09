@@ -6,7 +6,7 @@
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion,
   BuscadorCliente, SelProducto, Combo, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
-, NumIn } from '../ui.js';
+, NumIn, BotonEliminar, esSupervision } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
@@ -125,7 +125,7 @@ function Mias({ ctx }) {
     ${!l.length ? html`<${Vacio} titulo="Sin solicitudes" />` : html`<div class="scroll"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Productos</th><th class="num">Monto</th><th>Sale</th><th>Estado</th><th>Resolución</th></tr></thead>
       <tbody>${l.map((x) => html`<tr><td>${fecha(x.creado_en)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}</div></td><td class="small">${listaProds(x.productos_solicitados)}</td>
         <td class="num">${dinero(x.monto_solicitado)}</td><td>${fecha(x.fecha_salida_pedido)}</td><td><${Chip} tono=${TONO[x.estado]}>${x.estado}<//></td>
-        <td>${x.estado === 'pendiente' ? html`<${Btn} sm variant="ghost" onClick=${() => anular(x.id)}>Anular<//>`
+        <td>${x.estado === 'pendiente' ? html`<${BotonEliminar} tipo="sol_credito" id=${x.id} que="la solicitud de crédito" onListo=${c.recargar} />`
           : x.resuelto_por_nombre ? html`${x.estado === 'aprobada' ? dinero(x.monto_autorizado) + ' · ' : ''}${x.resuelto_por_nombre} (${x.instancia})<div class="sub">${x.observaciones || ''}</div>` : '—'}</td></tr>`)}</tbody></table></div>`}
   <//>`}<//>`;
 }
@@ -175,6 +175,7 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
       <div class="meta">${s.cliente} · ruta ${s.ruta || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)} · sale el pedido <b>${fecha(s.fecha_salida_pedido)}</b></div></div>
     <div class="stack" style="align-items:flex-end">
       ${pendiente && propia && html`<div class="propia">Usted la originó: no puede resolverla</div>`}
+      ${esSupervision(ctx) && html`<div><${BotonEliminar} tipo="sol_credito" id=${s.id} que=${'la solicitud de crédito de ' + s.cliente_nombre} onListo=${onListo} /></div>`}
       ${pendiente && !propia && sinNivel && html`<div class="propia">Regla "${regla.nombre}": requiere ${regla.rol_requerido}</div>`}
       ${!pendiente && html`<${Chip} tono=${TONO[s.estado]}>${s.estado}<//>`}
     </div></div>

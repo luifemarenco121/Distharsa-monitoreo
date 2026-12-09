@@ -6,7 +6,7 @@
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Modal, ModalTexto, Estado, useCarga, accion,
   dinero, num, hora, fecha, fechaHora, duracion, etiquetaFrec
-, Combo, toast } from '../ui.js';
+, Combo, toast, ModalEliminar, esSupervision, useEffect } from '../ui.js';
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
@@ -17,6 +17,7 @@ function chipSaldo(l) {
     const d = difSaldo(l);
     return Math.abs(d) < 0.01 ? html`<${Chip} tono="teal">cuadra<//>` : html`<${Chip} tono="red">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}<//>`;
   }
+  if (l.saldo_respuesta === 'contado') return html`<span class="small muted">contado</span>`;
   if (l.saldo_respuesta === 'no_sabe') return html`<span class="small muted">no sabe</span>`;
   if (l.saldo_respuesta === 'no_pregunto') return html`<span class="small muted">no se preguntó</span>`;
   return html`<span class="small muted">—</span>`;
@@ -27,6 +28,7 @@ function textoSaldo(l) {
     return html`Cliente dice <b class="mono">${dinero(l.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(l.saldo_al_llamar)}</span>
       ${Math.abs(d) < 0.01 ? html` <${Chip} tono="teal">cuadra<//>` : html` <${Chip} tono="red">diferencia ${dinero(Math.abs(d))} ${d > 0 ? 'de más' : 'de menos'}<//>`}`;
   }
+  if (l.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
   if (l.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
   if (l.saldo_respuesta === 'no_pregunto') return 'No se preguntó';
   return '—';
@@ -47,6 +49,12 @@ export default function Verificacion({ ctx }) {
     ]);
     return { metas, llamadas };
   }, [dia]);
+  // (paso 8) la lista se actualiza sola cada 15 s mientras no haya una llamada abierta
+  useEffect(() => {
+    if (ver) return;
+    const t = setInterval(() => document.visibilityState === 'visible' && datos.recargar(), 15000);
+    return () => clearInterval(t);
+  }, [ver, dia]);
 
   return html`<${Pagina} titulo="Verificación de llamadas" texto="Confirme o devuelva con motivo. Las llamadas cortas se marcan, no se bloquean.">
     <div class="filters">
@@ -93,6 +101,7 @@ export default function Verificacion({ ctx }) {
 
 function Detalle({ l, ctx, minimo, onClose, onListo }) {
   const [devolver, setDevolver] = useState(false);
+  const [eliminar, setEliminar] = useState(false);
   const extra = useCarga(() => q(sb.from('llamada_anotaciones').select('tipo, texto').eq('llamada_id', l.id)), [l.id]);
   const da = l.datos_autorizados || {};
   const cons = useCarga(() => q(sb.from('llamada_consumo').select('*').eq('llamada_id', l.id).order('id')), [l.id]);
@@ -121,6 +130,7 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
       `Atendió: ${l.quien_atendio || '—'}${l.tercero_nombre ? ' (' + l.tercero_nombre + ')' : ''}`];
     if (l.saldo_respuesta === 'dio_saldo') lin.push(`Saldo: el cliente dice ${dinero(l.saldo_segun_cliente)}; sistema ${dinero(l.saldo_al_llamar)}`);
     else if (l.saldo_respuesta === 'no_sabe') lin.push('Saldo: el cliente no lo supo');
+    else if (l.saldo_respuesta === 'contado') lin.push('Saldo: cliente de contado');
     if (l.no_nos_compra) lin.push('Nos compra: nada');
     else if (nuestras.length) lin.push('Nos compra: ' + nuestras.map((c) => `${c.producto} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
     if (competencia.length) lin.push('Competencia: ' + competencia.map((c) => `${c.proveedor || c.proveedor_otro || '?'} ${c.marca_competencia || c.producto || c.marca_otra || ''} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
@@ -185,6 +195,7 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
       </div>
     </div>`}
     <div class="row end" style="margin-top:20px">
+      ${esSupervision(ctx) && html`<${Btn} variant="ghost" onClick=${() => setEliminar(true)}>Eliminar…<//><span style="flex:1"></span>`}
       ${propia && html`<span class="propia">Es su propia llamada: no puede verificarla</span>`}
       ${!propia && l.revision !== 'confirmada' && !resumenOk && html`<span class="small muted">Escriba el resumen para poder confirmar</span>`}
       <${Btn} variant="danger" disabled=${propia} onClick=${() => setDevolver(true)}>Devolver con motivo<//>
@@ -192,6 +203,8 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
         ? html`<${Btn} disabled=${propia || !resumenOk || resumen.trim() === (l.resumen_supervisora || '')} onClick=${guardarResumen}>Guardar resumen<//>`
         : html`<${Btn} disabled=${propia || !resumenOk} onClick=${() => revisar('confirmada')}>Confirmar<//>`}
     </div>
+    ${eliminar && html`<${ModalEliminar} tipo="llamada" id=${l.id} que=${'la llamada a ' + l.cliente_nombre} cambiarCliente
+      onCancelar=${() => setEliminar(false)} onListo=${() => { setEliminar(false); onListo(); }} />`}
     ${devolver && html`<${ModalTexto} titulo="Devolver llamada" etiqueta="¿Qué debe corregir la monitora?" boton="Devolver" variante="danger"
       onCancelar=${() => setDevolver(false)} onAceptar=${(t) => revisar('devuelta', t)} />`}
   <//>`;
