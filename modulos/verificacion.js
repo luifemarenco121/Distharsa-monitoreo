@@ -3,8 +3,8 @@
 // Confirmar / Devolver con motivo. Nadie verifica su propia llamada.
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Modal, ModalTexto, Estado, useCarga, accion,
-  dinero, num, hora, fecha, fechaHora, duracion, ETIQUETA_FREC
-} from '../ui.js';
+  dinero, num, hora, fecha, fechaHora, duracion, etiquetaFrec
+, Combo } from '../ui.js';
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
@@ -44,10 +44,8 @@ export default function Verificacion({ ctx }) {
           })}</div>
         <//>
         <div class="filters">
-          <${Campo} label="Monitora"><select class="in" value=${f.monitora} onChange=${(e) => setF({ ...f, monitora: e.target.value })}>
-            <option value="">Todas</option>${monitoras.map((u) => html`<option value=${u.id}>${u.nombre}</option>`)}</select><//>
-          <${Campo} label="Revisión"><select class="in" value=${f.revision} onChange=${(e) => setF({ ...f, revision: e.target.value })}>
-            <option value="">Todas</option><option value="pendiente">Pendientes</option><option value="confirmada">Confirmadas</option><option value="devuelta">Devueltas</option></select><//>
+          <${Campo} label="Monitora"><${Combo} valor=${f.monitora} label="Monitora" opciones=${[{ v: '', t: 'Todas' }].concat(monitoras.map((u) => ({ v: u.id, t: u.nombre })))} onChange=${(v) => setF({ ...f, monitora: v })} /><//>
+          <${Campo} label="Revisión"><${Combo} valor=${f.revision} label="Revisión" opciones=${[{ v: '', t: 'Todas' }, { v: 'pendiente', t: 'Pendientes' }, { v: 'confirmada', t: 'Confirmadas' }, { v: 'devuelta', t: 'Devueltas' }]} onChange=${(v) => setF({ ...f, revision: v })} /><//>
           <label class="check"><input type="checkbox" checked=${f.cortas} onChange=${(e) => setF({ ...f, cortas: e.target.checked })} /> Solo cortas (menos de ${b.minimo} s)</label>
           <label class="check"><input type="checkbox" checked=${f.fuera} onChange=${(e) => setF({ ...f, fuera: e.target.checked })} /> Solo fuera de cartera</label>
         </div>
@@ -83,8 +81,6 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     if (!r.length) throw new Error('No se pudo actualizar.');
     onListo();
   }
-  const alertasBot = [].concat((l.propuesta_bot && l.propuesta_bot.alertas) || [],
-    ...(((l.propuesta_bot && l.propuesta_bot.consumo) || []).map((c) => c.alertas || [])));
   return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${l.cliente_nombre} onClose=${onClose} ancho="980">
     <div class="dl">
       <div><div class="k">Duración</div><div class="v mono" style=${l.duracion_seg < minimo ? 'color:var(--amber)' : ''}>${duracion(l.duracion_seg)}${l.duracion_seg < minimo ? ' (corta)' : ''}</div></div>
@@ -100,18 +96,17 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
         <div class="kv">Notas de la llamada</div>
         <div class="note pre">${l.nota_original || '(sin notas)'}</div>
         ${l.comentarios_cliente && html`<div class="note pre" style="margin-top:8px">${l.comentarios_cliente}</div>`}
-        ${alertasBot.length > 0 && html`<div class="hint warn" style="margin-top:8px">${alertasBot.map((a) => html`<div>⚠ ${a.texto}</div>`)}</div>`}
       </div>
       <div>
         <div class="kv">Lo que nos compra</div>
         ${l.no_nos_compra ? html`<div class="note"><b>No nos compra nada</b></div>`
-          : nuestras.length ? html`<table><thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th></tr></thead><tbody>
-            ${nuestras.map((c) => html`<tr><td class="mono">${c.producto}</td><td class="mono">${num(c.cantidad)}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>`
+          : nuestras.length ? html`<table><thead><tr><th>Producto</th><th>Cant.</th><th>Cada cuánto</th><th>Precio</th></tr></thead><tbody>
+            ${nuestras.map((c) => html`<tr><td class="mono">${c.producto}</td><td class="mono">${num(c.cantidad)}</td><td>${etiquetaFrec(c.frecuencia) || '—'}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>`
           : html`<div class="note empty-txt">${l.quien_atendio === 'No contestó' ? 'No contestó' : 'Sin registro'}</div>`}
         <div class="kv" style="margin-top:12px">A quién le compra (competencia)</div>
-        ${competencia.length ? html`<table><thead><tr><th>Proveedor</th><th>Qué</th><th>Cant.</th><th>Precio</th></tr></thead><tbody>
+        ${competencia.length ? html`<table><thead><tr><th>Proveedor</th><th>Qué</th><th>Cant.</th><th>Cada cuánto</th><th>Precio</th></tr></thead><tbody>
           ${competencia.map((c) => html`<tr><td>${c.proveedor || c.proveedor_otro || '—'}</td><td class="mono">${c.marca_competencia || c.producto || c.marca_otra || '—'}</td>
-            <td class="mono">${num(c.cantidad)}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>` : html`<div class="note empty-txt">Sin competencia registrada</div>`}
+            <td class="mono">${num(c.cantidad)}</td><td>${etiquetaFrec(c.frecuencia) || '—'}</td><td class="mono">${dinero(c.precio)}</td></tr>`)}</tbody></table>` : html`<div class="note empty-txt">Sin competencia registrada</div>`}
         ${(da.cobro || []).map((c) => html`<div class="hint">Cobro: ${c.tipo} ${dinero(c.monto)} ${c.frecuencia || ''}</div>`)}
         ${da.acciones && da.acciones.baja && html`<div class="hint warn">Reportó baja: ${da.acciones.baja.motivo} ${da.acciones.baja.detalle || ''}</div>`}
         ${(extra.datos || []).map((a) => html`<div class="hint"><b>${a.tipo}:</b> ${a.texto}</div>`)}

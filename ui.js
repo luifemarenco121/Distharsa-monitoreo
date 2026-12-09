@@ -178,16 +178,51 @@ export function BuscadorCliente({ onElegir, inactivos = false, placeholder = 'Bu
   </div>`;
 }
 
-/* Selector de producto Distharsa (código + nombre) */
+/* Combo: lista desplegable en la que se puede escribir. Filtra mientras se escribe
+   (sin importar mayúsculas ni tildes, por texto, código o detalle). Reemplaza a <select>.
+   opciones: [{ v, t, sub?, g? }]  (g = grupo, se muestra como título). */
+const _sinT = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function Combo({ opciones, valor, onChange, placeholder = 'Escriba para buscar…', bad, amb, disabled, cls = '', label }) {
+  const [t, setT] = useState('');
+  const [abierto, setAbierto] = useState(false);
+  const [hi, setHi] = useState(0);
+  const elegido = opciones.find((o) => String(o.v) === String(valor ?? ''));
+  const k = _sinT(t.trim());
+  const res = k ? opciones.filter((o) => _sinT(o.t + ' ' + o.v + ' ' + (o.sub || '') + ' ' + (o.g || '')).includes(k)) : opciones;
+  function elegir(o) { setAbierto(false); setT(''); onChange(o.v); }
+  let grupo = null;
+  return html`<div class=${'suggest-wrap combo ' + cls}>
+    <input class=${'in' + (bad ? ' bad' : amb ? ' amb' : '') + (elegido && elegido.v !== '' ? ' con-valor' : '')} disabled=${disabled} aria-label=${label}
+      placeholder=${elegido && elegido.v !== '' ? elegido.t : placeholder} value=${abierto ? t : (elegido && elegido.v !== '' ? elegido.t : '')}
+      onInput=${(e) => { setT(e.target.value); setAbierto(true); setHi(0); }}
+      onFocus=${(e) => { setT(''); setAbierto(true); setHi(0); }}
+      onClick=${() => setAbierto(true)}
+      onBlur=${() => setTimeout(() => { setAbierto(false); setT(''); }, 180)}
+      onKeyDown=${(e) => {
+        if (e.key === 'ArrowDown') { setAbierto(true); setHi((h) => Math.min(h + 1, res.length - 1)); e.preventDefault(); }
+        if (e.key === 'ArrowUp') { setHi((h) => Math.max(h - 1, 0)); e.preventDefault(); }
+        if (e.key === 'Enter' && abierto && res[hi]) { elegir(res[hi]); e.preventDefault(); }
+        if (e.key === 'Escape') { setAbierto(false); setT(''); e.target.blur(); }
+      }} />
+    <span class="combo-flecha">▾</span>
+    ${abierto && !disabled && html`<div class="suggest">${res.length ? res.map((o, i) => {
+        const tit = o.g && o.g !== grupo ? (grupo = o.g, html`<div class="combo-grupo">${o.g}</div>`) : null;
+        return html`${tit}<button type="button" class=${(i === hi ? 'hi ' : '') + (String(o.v) === String(valor ?? '') ? 'sel' : '')}
+          onMouseDown=${(e) => { e.preventDefault(); elegir(o); }}><div class="n">${o.t}</div>${o.sub && html`<div class="m">${o.sub}</div>`}</button>`;
+      }) : html`<div class="hint" style="padding:10px 13px;margin:0">Nada coincide con "${t}".</div>`}</div>`}
+  </div>`;
+}
+
+/* Selector de producto Distharsa (código + nombre), con búsqueda */
 export function SelProducto({ valor, onChange, productos, amb, vacio = '— producto —' }) {
-  return html`<select class=${'in' + (amb ? ' amb' : '')} value=${valor || ''} onChange=${(e) => onChange(e.target.value || null)}>
-    <option value="">${vacio}</option>
-    ${productos.map((p) => html`<option value=${p.codigo}>${p.codigo} · ${p.nombre}</option>`)}
-  </select>`;
+  const ops = productos.map((p) => ({ v: p.codigo, t: p.codigo + ' · ' + p.nombre }));
+  return html`<${Combo} opciones=${ops} valor=${valor || ''} amb=${amb} placeholder="Escriba código o nombre del producto"
+    onChange=${(v) => onChange(v || null)} label="Producto" />`;
 }
 
 export const UNIDADES = ['quintales', 'sacos', 'arrobas', 'cajas', 'fardos', 'unidades', 'libras'];
 export const FRECUENCIAS = ['diario', 'semanal', 'quincenal', 'mensual', 'ocasional', 'dia_especifico'];
+export const FRECUENCIAS_COMPRA = ['diario', 'semanal', 'quincenal', 'mensual', 'ocasional'];
 export const ETIQUETA_FREC = { diario: 'Diario', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual', ocasional: 'Ocasional', dia_especifico: 'Día específico' };
 
 /* Descarga un libro de Excel con varias hojas: { 'Hoja': [filas] } */
@@ -325,5 +360,29 @@ export function HoraIn({ valor, onHora, bad }) {
       <option value="">--</option>${minutos.map((x) => html`<option value=${x}>${x}</option>`)}</select>
     <div class="ampm">${[['AM', false], ['PM', true]].map(([t, v]) => html`<button type="button" class=${'btn sm ' + (pm === v ? 'primary' : 'ghost')}
       onClick=${() => { setPm(v); if (h12 !== '') emitir(h12, min, v); }}>${t}</button>`)}</div>
+  </div>`;
+}
+
+/* "Cada cuánto compra": diario/semanal/… u "Otro" con texto libre ("cada 3 días").
+   Se guarda como 'semanal' o como 'otro:cada 3 días'. */
+export function etiquetaFrec(f) {
+  if (!f) return '';
+  const [b, ...r] = String(f).split(':'); const resto = r.join(':').trim();
+  if (b === 'otro') return resto || 'Otro';
+  if (b === 'dia_especifico') return 'Día específico' + (resto ? ': ' + resto : '');
+  return ETIQUETA_FREC[b] || f;
+}
+export const frecOk = (f) => !!f && (!String(f).startsWith('otro') || String(f).slice(5).trim().length > 0);
+const OPS_FRECUENCIA = FRECUENCIAS_COMPRA.map((f) => ({ v: f, t: ETIQUETA_FREC[f] })).concat([{ v: 'otro', t: 'Otro (escribir)' }]);
+export function FrecIn({ valor, onChange, amb, label = 'Cada cuánto' }) {
+  const v = valor || '';
+  const esOtro = v.startsWith('otro') || v.startsWith('dia_especifico');
+  if (!esOtro) return html`<${Combo} opciones=${OPS_FRECUENCIA} valor=${v} amb=${amb} placeholder="Frecuencia" label=${label}
+    onChange=${(x) => onChange(x === 'otro' ? 'otro:' : x)} />`;
+  const texto = v.startsWith('otro') ? v.slice(5) : etiquetaFrec(v);
+  return html`<div class="combo frec-otro">
+    <input class=${'in' + (amb && !texto.trim() ? ' amb' : '')} placeholder="Escriba: cada 3 días…" value=${texto} autoFocus=${!texto}
+      onInput=${(e) => onChange('otro:' + e.target.value)} aria-label=${label + ' (otro)'} />
+    <button type="button" class="frec-lista" title="Volver a la lista" onClick=${() => onChange('')}>▾</button>
   </div>`;
 }

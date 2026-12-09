@@ -2,7 +2,7 @@
 // activo/rol/etiqueta por usuario, rutas de cartera, parámetros y reglas
 // de crédito (estas últimas solo Gerencia, como exige la RLS).
 // Las cuentas se crean en Supabase Auth; aquí solo se habilitan.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion, Combo } from '../ui.js';
 import { sb, q, limpiarCatalogo } from '../supabase-client.js';
 
 const ROLES = ['monitora', 'supervisora', 'gerencia'];
@@ -175,7 +175,7 @@ function Reglas({ ctx }) {
         <${Campo} label="Nombre" req><input class="in" value=${n.nombre} onInput=${(e) => setN({ ...n, nombre: e.target.value })} /><//>
         <${Campo} label="Monto desde ($)"><input class="in mono" type="number" step="0.01" value=${n.monto_desde} onInput=${(e) => setN({ ...n, monto_desde: e.target.value })} /><//>
         <${Campo} label="Mora desde (días)"><input class="in mono" type="number" step="1" value=${n.mora_desde} onInput=${(e) => setN({ ...n, mora_desde: e.target.value })} /><//>
-        <${Campo} label="Rol requerido"><select class="in" value=${n.rol_requerido} onChange=${(e) => setN({ ...n, rol_requerido: e.target.value })}>${ROLES.slice(1).map((r) => html`<option value=${r}>${r}</option>`)}</select><//>
+        <${Campo} label="Rol requerido"><${Combo} valor=${n.rol_requerido} label="Rol requerido" opciones=${ROLES.slice(1).map((r) => ({ v: r, t: r }))} onChange=${(v) => setN({ ...n, rol_requerido: v })} /><//>
       </div>
       <div class="row" style="margin-top:12px"><${Btn} disabled=${n.nombre.trim().length < 3 || (n.monto_desde === '' && n.mora_desde === '')} onClick=${agregar}>Agregar regla<//></div>
     <//>`}`;

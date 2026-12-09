@@ -6,15 +6,16 @@
 // También: llamadas en curso, devueltas por la supervisora y avance del día.
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
-  Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES
+  Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES, Combo, FrecIn, frecOk
 , NumIn } from '../ui.js';
 import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
 let idLocal = 0;
 const nuevoId = () => 'f' + (++idLocal);
-const filaNos = () => ({ _id: nuevoId(), producto: null, cantidad: null, unidad: null, precio: null });
-const filaComp = () => ({ _id: nuevoId(), proveedor: '', proveedor_otro: '', que: '', que_otro: '', cantidad: null, unidad: null, precio: null });
+const filaNos = () => ({ _id: nuevoId(), producto: null, cantidad: null, frecuencia: '', unidad: null, precio: null });
+const frecBase = (f) => f || '';
+const filaComp = () => ({ _id: nuevoId(), proveedor: '', proveedor_otro: '', que: '', que_otro: '', cantidad: null, frecuencia: '', unidad: null, precio: null });
 
 export default function Llamadas({ ctx }) {
   const { params, navegar } = ctx;
@@ -156,9 +157,9 @@ function desdeGuardado(ll, cli) {
   const cons = p.consumo || [];
   return { form, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
     noNos: !!ll.no_nos_compra,
-    nos: cons.filter((x) => x.nos_compra === true).map((x) => ({ ...filaNos(), producto: x.producto, cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })),
+    nos: cons.filter((x) => x.nos_compra === true).map((x) => ({ ...filaNos(), producto: x.producto, cantidad: x.cantidad, frecuencia: frecBase(x.frecuencia), unidad: x.unidad, precio: x.precio })),
     comp: cons.filter((x) => x.nos_compra !== true).map((x) => ({ ...filaComp(), proveedor: x.proveedor || '',
-      que: x.marca_competencia ? 'm:' + x.marca_competencia : x.producto ? 'p:' + x.producto : '', cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })),
+      que: x.marca_competencia ? 'm:' + x.marca_competencia : x.producto ? 'p:' + x.producto : '', cantidad: x.cantidad, frecuencia: frecBase(x.frecuencia), unidad: x.unidad, precio: x.precio })),
     acc: p.acciones ? { precio: !!p.acciones.precio, credito: !!p.acciones.credito, baja: p.acciones.baja || null } : { precio: false, credito: false, baja: null } };
 }
 
@@ -197,10 +198,11 @@ function Formulario({ ctx, d }) {
   });
   if (!noContesto) {
     if (!noNos && !nos.length) faltas.push('Registre lo que nos compra o marque "No nos compra nada"');
-    if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); });
+    if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); if (!frecOk(x.frecuencia)) faltas.push(`Nos compra, fila ${i + 1}: cada cuánto compra`); });
     comp.forEach((x, i) => {
       if (!x.proveedor || (x.proveedor === 'otro' && !x.proveedor_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: a quién le compra`);
       if (!x.que || (x.que === 'otro' && !x.que_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: qué le compra`);
+      if (!frecOk(x.frecuencia)) faltas.push(`Competencia, fila ${i + 1}: cada cuánto compra`);
     });
   }
   if (acc.baja) {
@@ -212,7 +214,7 @@ function Formulario({ ctx, d }) {
   function datos() {
     const nosFinal = noContesto || noNos ? [] : nos;
     const compFinal = noContesto ? [] : comp;
-    const consumo = nosFinal.map((x) => ({ producto: x.producto, nos_compra: true, cantidad: x.cantidad, unidad: x.unidad, precio: x.precio }))
+    const consumo = nosFinal.map((x) => ({ producto: x.producto, nos_compra: true, cantidad: x.cantidad, frecuencia: x.frecuencia ? x.frecuencia.trim() : null, unidad: x.unidad, precio: x.precio }))
       .concat(compFinal.map((x) => ({
         nos_compra: false,
         proveedor: x.proveedor && x.proveedor !== 'otro' ? x.proveedor : null,
@@ -220,7 +222,7 @@ function Formulario({ ctx, d }) {
         marca_competencia: x.que.startsWith('m:') ? x.que.slice(2) : null,
         producto: x.que.startsWith('p:') ? x.que.slice(2) : null,
         marca_otra: x.que === 'otro' ? x.que_otro : null,
-        cantidad: x.cantidad, unidad: x.unidad, precio: x.precio })));
+        cantidad: x.cantidad, frecuencia: x.frecuencia ? x.frecuencia.trim() : null, unidad: x.unidad, precio: x.precio })));
     const limpia = (l) => l.map(({ _id, ...x }) => x);
     return {
       ...form, nota_original: nota, comentarios_cliente: '', no_nos_compra: !noContesto && noNos,
@@ -294,6 +296,7 @@ function Formulario({ ctx, d }) {
       ${!noNos && nos.map((x, i) => html`<div class="compra-fila" key=${x._id}>
         <${Campo} label=${'Producto ' + (i + 1)}><${SelProducto} valor=${x.producto} productos=${d.productos} amb=${!x.producto} onChange=${(v) => cambiarNos(x._id, { producto: v })} /><//>
         <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarNos(x._id, { cantidad: n })} /><//>
+        <${Campo} label="Cada cuánto"><${FrecIn} valor=${x.frecuencia} amb=${!frecOk(x.frecuencia)} onChange=${(v) => cambiarNos(x._id, { frecuencia: v })} /><//>
         <${Campo} label="Precio ($)"><${NumIn} cls="in mono" valor=${x.precio ?? ''} onNum=${(n) => cambiarNos(x._id, { precio: n })} /><//>
         <${Btn} sm variant="ghost" style="height:38px" title="Quitar fila" onClick=${() => setNos((l) => l.filter((y) => y._id !== x._id))}>×<//>
       </div>`)}
@@ -304,23 +307,21 @@ function Formulario({ ctx, d }) {
       ${!comp.length && html`<div class="muted small">Si le compra a otro proveedor, pulse "+ Agregar proveedor" (una fila por cada uno).</div>`}
       ${comp.map((x, i) => html`<div class="compra-fila comp" key=${x._id}>
         <${Campo} label=${'Proveedor ' + (i + 1)}>
-          <select class=${'in' + (!x.proveedor ? ' amb' : '')} value=${x.proveedor} onChange=${(e) => cambiarComp(x._id, { proveedor: e.target.value })}>
-            <option value="">— a quién —</option>
-            ${d.actores.map((a) => html`<option value=${a.codigo}>${a.nombre || a.codigo}</option>`)}
-            <option value="otro">Otro (escribir)</option>
-          </select>
+          <${Combo} amb=${!x.proveedor} valor=${x.proveedor} placeholder="Escriba a quién le compra" label="Proveedor"
+            opciones=${d.actores.map((a) => ({ v: a.codigo, t: a.nombre || a.codigo })).concat([{ v: 'otro', t: 'Otro (escribir)' }])}
+            onChange=${(v) => cambiarComp(x._id, { proveedor: v })} />
           ${x.proveedor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${x.proveedor_otro} onInput=${(e) => cambiarComp(x._id, { proveedor_otro: e.target.value })} />`}
         <//>
         <${Campo} label="Qué le compra">
-          <select class=${'in' + (!x.que ? ' amb' : '')} value=${x.que} onChange=${(e) => cambiarComp(x._id, { que: e.target.value })}>
-            <option value="">— marca o producto —</option>
-            <optgroup label="Marcas de la competencia">${d.marcas.map((m) => html`<option value=${'m:' + m.codigo}>${m.codigo}</option>`)}</optgroup>
-            <optgroup label="Tipo de producto (nuestro catálogo)">${d.productos.map((p) => html`<option value=${'p:' + p.codigo}>${p.codigo} · ${p.nombre}</option>`)}</optgroup>
-            <option value="otro">Otro (escribir)</option>
-          </select>
+          <${Combo} amb=${!x.que} valor=${x.que} placeholder="Escriba marca o producto" label="Qué le compra"
+            opciones=${d.marcas.map((m) => ({ v: 'm:' + m.codigo, t: m.codigo, g: 'Marcas de la competencia' }))
+              .concat(d.productos.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g: 'Tipo de producto (nuestro catálogo)' })))
+              .concat([{ v: 'otro', t: 'Otro (escribir)', g: 'Otro' }])}
+            onChange=${(v) => cambiarComp(x._id, { que: v })} />
           ${x.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Qué le compra" value=${x.que_otro} onInput=${(e) => cambiarComp(x._id, { que_otro: e.target.value })} />`}
         <//>
         <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarComp(x._id, { cantidad: n })} /><//>
+        <${Campo} label="Cada cuánto"><${FrecIn} valor=${x.frecuencia} amb=${!frecOk(x.frecuencia)} onChange=${(v) => cambiarComp(x._id, { frecuencia: v })} /><//>
         <${Campo} label="Precio ($)"><${NumIn} cls="in mono" valor=${x.precio ?? ''} onNum=${(n) => cambiarComp(x._id, { precio: n })} /><//>
         <${Btn} sm variant="ghost" style="height:38px" title="Quitar fila" onClick=${() => setComp((l) => l.filter((y) => y._id !== x._id))}>×<//>
       </div>`)}
@@ -339,8 +340,8 @@ function Formulario({ ctx, d }) {
           onChange=${(e) => setAcc({ ...acc, baja: e.target.checked ? { motivo: '', detalle: '' } : null })} /> Reportar baja de cliente
           ${d.bajaPrevia.length > 0 && html`<span class="small muted"> (ya hay una baja pendiente)</span>`}</label>
         ${acc.baja && html`<div class="grid" style="width:100%">
-          <${Campo} label="Motivo" req><select class=${'in' + (!acc.baja.motivo ? ' bad' : '')} value=${acc.baja.motivo} onChange=${(e) => setAcc({ ...acc, baja: { ...acc.baja, motivo: e.target.value } })}>
-            <option value="">—</option>${d.motivos.map((m) => html`<option value=${m.codigo}>${m.nombre}</option>`)}</select><//>
+          <${Campo} label="Motivo" req><${Combo} bad=${!acc.baja.motivo} valor=${acc.baja.motivo} placeholder="Escriba el motivo" label="Motivo"
+            opciones=${d.motivos.map((m) => ({ v: m.codigo, t: m.nombre }))} onChange=${(v) => setAcc({ ...acc, baja: { ...acc.baja, motivo: v } })} /><//>
           <${Campo} label="Detalle" req=${(d.motivos.find((m) => m.codigo === acc.baja.motivo) || {}).requiere_detalle}>
             <input class="in" value=${acc.baja.detalle} onInput=${(e) => setAcc({ ...acc, baja: { ...acc.baja, detalle: e.target.value } })} /><//>
         </div>`}

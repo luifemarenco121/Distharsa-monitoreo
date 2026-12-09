@@ -1,6 +1,6 @@
 // Módulo EXPORTAR: un .xlsx con varias hojas para un rango de fechas.
 // Pagina de 1000 en 1000 (límite de Supabase) para no perder filas.
-import { html, useState, Pagina, Card, Btn, Campo, Banner, accion, descargarExcel, fecha, hora, ETIQUETA_FREC } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Banner, accion, descargarExcel, fecha, hora, etiquetaFrec } from '../ui.js';
 import { sb, todas, hoyISO } from '../supabase-client.js';
 
 const sumarDia = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
@@ -35,7 +35,7 @@ export default function Exportar() {
         libro['Consumo'] = l.map((x) => ({
           Fecha: x.fecha, Monitora: x.monitora_nombre, Código: x.cliente, Cliente: x.cliente_nombre, Revisión: x.revision,
           Producto: x.producto, 'Marca competencia': x.marca_competencia || x.marca_otra, 'Le compra a': x.proveedor || x.proveedor_otro, '¿Nos compra?': x.nos_compra === null ? '' : x.nos_compra ? 'Sí' : 'No',
-          Cantidad: x.cantidad, Frecuencia: ETIQUETA_FREC[(x.frecuencia || '').split(':')[0]] || x.frecuencia, Precio: x.precio,
+          Cantidad: x.cantidad, Frecuencia: etiquetaFrec(x.frecuencia), Precio: x.precio,
           'No consume': x.no_consume ? 'Sí' : ''
         }));
       }

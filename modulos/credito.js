@@ -5,7 +5,7 @@
 // (aut_credito) con reglas de monto/mora y bloqueo de autoaprobación.
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion,
-  BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
+  BuscadorCliente, SelProducto, Combo, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
 , NumIn } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
@@ -188,8 +188,8 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
     ${s.justificacion && html`<div class="note" style="margin-top:10px">${s.justificacion}</div>`}
     ${pendiente ? html`<div class="row" style="margin-top:12px">
       <${Campo} label="Monto autorizado"><${NumIn} cls="in mono" style="width:130px" valor=${monto ?? ''} disabled=${bloqueado} onNum=${(n) => setMonto(n)} /><//>
-      <${Campo} label="Instancia"><select class="in" value=${inst} disabled=${bloqueado} onChange=${(e) => setInst(e.target.value)}>
-        ${[...new Set([inst, 'DCC', 'GTS1', 'Gerencia'])].map((x) => html`<option value=${x}>${x}</option>`)}</select><//>
+      <${Campo} label="Instancia"><${Combo} valor=${inst} disabled=${bloqueado} label="Instancia" placeholder="Instancia"
+        opciones=${[...new Set([inst, 'DCC', 'GTS1', 'Gerencia'])].filter(Boolean).map((x) => ({ v: x, t: x }))} onChange=${(v) => setInst(v)} /><//>
       <${Campo} label="Observaciones" cls="full"><input class="in" style="min-width:260px" value=${obs} disabled=${bloqueado} onInput=${(e) => setObs(e.target.value)} /><//>
       <div class="row" style="align-self:flex-end">
         <${Btn} disabled=${bloqueado || !(monto > 0)} onClick=${() => resolver('aprobada')}>Aprobar<//>

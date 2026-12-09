@@ -2,7 +2,7 @@
 // El menú se arma SOLO con los módulos que el usuario tiene en usuario_modulos.
 // Ocultar no es seguridad: si alguien fuerza la URL de un módulo, RLS le niega los datos.
 import { html, render, useState, useEffect, Toasts, Btn, Campo, Banner, toast } from './ui.js';
-import { sb, cargarSesion, mensajeError, diccionario } from './supabase-client.js';
+import { sb, cargarSesion, mensajeError } from './supabase-client.js';
 
 /* Cada entrada: módulos que la habilitan (basta uno), archivo y vista */
 export const MENU = [
@@ -17,7 +17,7 @@ export const MENU = [
   { id: 'personal', modulos: ['rep_personal'], label: 'Reporte de personal', sub: 'acciones', archivo: 'personal.js', vista: 'reportar' },
   { id: 'empleados', modulos: ['empleados'], label: 'Empleados', sub: 'catálogo y anulaciones', archivo: 'personal.js', vista: 'empleados' },
   { id: 'exportar', modulos: ['export'], label: 'Exportar', sub: 'Excel por fechas', archivo: 'exportar.js' },
-  { id: 'diccionario', modulos: ['diccionario'], label: 'Diccionario del bot', sub: 'alias y conflictos', archivo: 'diccionario.js' },
+  { id: 'catalogos', modulos: ['diccionario'], label: 'Catálogos', sub: 'productos, marcas, distribuidores', archivo: 'catalogos.js' },
   { id: 'usuarios', modulos: ['asignacion_modulos'], label: 'Usuarios y módulos', sub: 'accesos', archivo: 'asignacion.js' },
   { id: 'taller', modulos: ['taller'], label: 'Taller', sub: 'reservado', archivo: 'taller.js' }
 ];
@@ -163,6 +163,4 @@ function App() {
 }
 
 render(html`<${App} />`, document.getElementById('app'));
-// el diccionario del bot se precarga en segundo plano para que la primera nota sea instantánea
-sb.auth.getSession().then(({ data }) => { if (data.session) diccionario().catch(() => {}); });
 window.addEventListener('unhandledrejection', (e) => toast(mensajeError(e.reason), 'error'));

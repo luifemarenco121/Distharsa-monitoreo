@@ -3,7 +3,7 @@
 // pidió: la interfaz lo bloquea y el trigger lo rechaza de todas formas.
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion,
-  BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, FRECUENCIAS, ETIQUETA_FREC, ModalTexto
+  BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto, Combo, FrecIn, frecOk
 , NumIn } from '../ui.js';
 import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
 
@@ -49,7 +49,7 @@ function Form({ ctx, d }) {
     const deLlamada = d.consumo.filter((c) => c.marca_competencia || (c.producto && c.nos_compra === false)).map((c) => ({
       ...filaVacia(), marca_competencia: c.marca_competencia || '', producto: c.producto || eqDe(c.marca_competencia),
       competidor: c.proveedor && c.proveedor !== 'DISTHARSA' ? c.proveedor : '', precio_competencia: c.precio,
-      cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: (c.frecuencia || '').split(':')[0]
+      cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: c.frecuencia || ''
     }));
     return deLlamada.length ? deLlamada : [filaVacia()];
   });
@@ -80,7 +80,7 @@ function Form({ ctx, d }) {
     try {
       await accion(() => rpc('crear_solicitud_precio', {
         p_cab: { ...cab, cliente: cli.codigo, llamada_id: p.llamada || null, bloque_id: p.bloque || null },
-        p_items: filas.map(({ _id, _precioDe, fuente, ...f }) => f)
+        p_items: filas.map(({ _id, _precioDe, fuente, ...f }) => ({ ...f, frecuencia: frecOk(f.frecuencia) ? f.frecuencia.trim() : null }))
       }), 'Solicitud enviada');
       if (p.luego === 'credito') ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente });
       else ctx.navegar('sol-precio', { tab: 'seguimiento' });
@@ -106,18 +106,20 @@ function Form({ ctx, d }) {
           <div class="row" style="justify-content:space-between;margin-bottom:6px"><b class="mono">#${i + 1}</b>
             ${filas.length > 1 && html`<button class="rm" onClick=${() => setFilas((fs) => fs.filter((x) => x._id !== f._id))}>×</button>`}</div>
           <div class="fila">
-            <${Campo} label="Marca que compra"><select class="in" value=${f.marca_competencia} onChange=${(e) => setF(f._id, { marca_competencia: e.target.value, producto: f.producto || eqDe(e.target.value) })}>
-              <option value="">— (otra / sin marca)</option>${d.marcas.map((m) => html`<option value=${m.codigo}>${m.codigo}</option>`)}</select><//>
+            <${Campo} label="Marca que compra"><${Combo} valor=${f.marca_competencia} placeholder="Escriba la marca" label="Marca que compra"
+              opciones=${[{ v: '', t: '— (otra / sin marca)' }].concat(d.marcas.map((m) => ({ v: m.codigo, t: m.codigo })))}
+              onChange=${(v) => setF(f._id, { marca_competencia: v, producto: f.producto || eqDe(v) })} /><//>
             <${Campo} label="Nuestro producto" req hint=${eqs.length ? 'Equivalentes: ' + eqs.join(', ') : f.marca_competencia ? 'Marca sin equivalente definido' : ''} warn=${f.marca_competencia && !eqs.length}>
               <${SelProducto} valor=${f.producto} productos=${d.productos} onChange=${(v) => setF(f._id, { producto: v || '' })} /><//>
-            <${Campo} label="Le compra a" req><select class="in" value=${f.competidor} onChange=${(e) => setF(f._id, { competidor: e.target.value })}>
-              <option value="">—</option>${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => html`<option value=${a.codigo}>${a.codigo}</option>`)}</select><//>
+            <${Campo} label="Le compra a" req><${Combo} valor=${f.competidor} placeholder="Escriba el proveedor" label="Le compra a"
+              opciones=${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.codigo, sub: a.nombre && a.nombre !== a.codigo ? a.nombre : '' }))}
+              onChange=${(v) => setF(f._id, { competidor: v })} /><//>
             <${Campo} label="Precio competencia" req><${NumIn} cls="in mono" valor=${f.precio_competencia ?? ''} onNum=${(n) => setF(f._id, { precio_competencia: n })} /><//>
             <${Campo} label="Nuestro precio actual" hint=${f.fuente}><${NumIn} cls="in mono" valor=${f.precio_actual ?? ''} onNum=${(n) => setF(f._id, { precio_actual: n })} /><//>
             <${Campo} label="Diferencia"><div class=${'ro dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : (dif > 0 ? '+' : '') + dinero(dif) + ' (' + num(pct, 1) + '%)'}</div><//>
             <${Campo} label="Precio solicitado"><${NumIn} cls="in mono" valor=${f.precio_solicitado ?? ''} onNum=${(n) => setF(f._id, { precio_solicitado: n })} /><//>
             <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${f.cantidad ?? ''} onNum=${(n) => setF(f._id, { cantidad: n })} /><//>
-            <${Campo} label="Frecuencia"><select class="in" value=${f.frecuencia} onChange=${(e) => setF(f._id, { frecuencia: e.target.value })}><option value="">—</option>${FRECUENCIAS.map((x) => html`<option value=${x}>${ETIQUETA_FREC[x]}</option>`)}</select><//>
+            <${Campo} label="Cada cuánto compra"><${FrecIn} valor=${f.frecuencia} label="Cada cuánto compra" onChange=${(v) => setF(f._id, { frecuencia: v })} /><//>
           </div>
         </div>`;
       })}

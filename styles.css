@@ -377,9 +377,18 @@ tr.amb td{background:#FFFBF0}
 .compra-fila.cred{grid-template-columns:2fr 1fr 1fr 1fr 34px}
 .total-cred{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:12px 14px;background:var(--teal-soft);border-radius:8px;color:var(--navy)}
 .total-cred b{font-size:20px}
-.compra-fila{grid-template-columns:2fr 1fr 1fr 34px}
-.compra-fila.comp{grid-template-columns:1.6fr 1.6fr 1fr 1fr 34px}
+.compra-fila{grid-template-columns:2fr .9fr 1.2fr .9fr 34px}
+.compra-fila.comp{grid-template-columns:1.5fr 1.6fr .8fr 1.1fr .8fr 34px}
 .hora-in{display:flex;align-items:center;gap:6px}
 .hora-in select{width:auto;min-width:64px}
 .hora-in .ampm{display:flex;gap:4px;margin-left:6px}
 .hora-in.bad select{border-color:var(--red)}
+.combo{position:relative}
+.combo .in{padding-right:28px;cursor:text}
+.combo .in.con-valor::placeholder{color:var(--ink,#0D2137)}
+.combo-flecha{position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none;font-size:12px}
+.combo-grupo{padding:7px 13px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--gold);background:#FAFBFC;border-bottom:1px solid var(--line)}
+.suggest button.sel .n{font-weight:600}
+@media (max-width:760px){.compra-fila,.compra-fila.comp,.compra-fila.cred{grid-template-columns:1fr 1fr}}
+tr.muted td{color:var(--muted)}
+.frec-otro .frec-lista{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);cursor:pointer;padding:6px 8px;font-size:12px}

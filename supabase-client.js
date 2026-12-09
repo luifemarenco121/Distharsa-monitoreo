@@ -60,12 +60,6 @@ export async function cargarSesion() {
   };
 }
 
-/* Diccionario del parser: se carga una vez por sesión */
-let dicCache = null;
-export async function diccionario(forzar = false) {
-  if (!dicCache || forzar) dicCache = await window.ParserBot.cargarDiccionario(sb);
-  return dicCache;
-}
 
 /* Catálogos chicos que usan varias pantallas (se cachean) */
 const cache = {};

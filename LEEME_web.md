@@ -6,13 +6,12 @@ Sitio estático (GitHub Pages) que habla directo con Supabase. No hay servidor p
 
 ```
 web/
-├── index.html            carga fuentes, estilos, Supabase, SheetJS, parser y app.js
+├── index.html            carga fuentes, estilos, Supabase, SheetJS y app.js
 ├── config.js             URL y anon/publishable key de Supabase (lo único que se edita)
 ├── styles.css            estética 4.3 (Navy/Teal/Gold, Space Grotesk / IBM Plex Mono) + componentes nuevos
 ├── supabase-client.js    cliente, sesión y módulos, catálogos en caché, precio vigente, fechas SV
 ├── ui.js                 componentes comunes (tarjetas, campos, modales, buscador de cliente, Excel)
 ├── app.js                login, avisos (inactivo / sin módulos), menú por módulos, rutas #/...
-├── parser-bot.js         COPIA idéntica de /parser/parser-bot.js (si se cambia uno, copiar al otro)
 ├── modulos/
 │   ├── llamadas.js       registro de llamadas + asistente de nota + devueltas + meta del día
 │   ├── precios.js        solicitud, seguimiento ("cliente enterado") y autorización por producto
@@ -23,7 +22,7 @@ web/
 │   ├── exportar.js       Excel de varias hojas por rango de fechas
 │   ├── personal.js       reporte de acciones y catálogo de empleados
 │   ├── asignacion.js     matriz usuario × módulo, usuarios, rutas, parámetros, reglas de crédito
-│   ├── diccionario.js    conflictos, probador de notas, alias, equivalencias
+│   ├── catalogos.js      productos, marcas, distribuidores, familias, equivalencias
 │   └── taller.js         reservado
 └── vendor/               supabase-js 2.120.0, htm+preact 3.1.1, fuentes (sin CDN salvo SheetJS)
 ```
@@ -91,6 +90,14 @@ SQL a pegar en el SQL Editor, en orden: `11_parche_llamada_manual.sql` y luego `
 - Hora en reporte de personal: hora y minutos en listas, AM/PM con botones (se guarda en 24 h).
 - Pruebas: 106 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
 
+## Paso 6 (2026-12-09): sin bot, catálogos para la supervisora, búsqueda en listas
+SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
+- Se quitó todo el bot: parser-bot.js, Diccionario del bot, alias/versión/conflictos en la base. Las columnas viejas propuesta_bot, parser_version y dic_version de llamadas quedan vacías.
+- Nuevo módulo "Catálogos" (permiso interno 'diccionario', ahora de Gloria y Gerencia): productos, marcas de la competencia, distribuidores/proveedores, familias y equivalencias. Nada se borra: se desactiva.
+- Listas con búsqueda (Combo en ui.js): se escribe y filtra en producto, proveedor, marca, motivo, tipo de acción, frecuencia, instancia y filtros de verificación.
+- "Cada cuánto" obligatorio por producto en la llamada (nos compra y competencia) y en la solicitud de precio, con opción "Otro" de texto libre (se guarda como `otro:cada 3 días`).
+- Pruebas: 109 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
@@ -105,6 +112,6 @@ Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new
 8. **Nuria · Baja (2 min).** Llamada a un cliente de la ruta 097 → marcar "Baja de cliente" con motivo → cerrar. **Gloria** → Bajas → Aprobar; pestaña Reactivar → reactivarlo con motivo.
 9. **Karina · Personal (2 min).** Reporte de personal → Llegada tarde (exige hora) → registrar: sale el N° 1. **Gloria** → Empleados → Acciones → Anular con motivo.
 10. **Gloria · Exportar (1 min).** Rango de hoy → Descargar Excel: 6 hojas.
-11. **Gerencia · Diccionario (1 min).** Probar una nota en "Probar una nota"; revisar "Conflictos".
+11. **Gloria · Catálogos (1 min).** Agregar una marca de prueba, darle su equivalencia y desactivarla.
 
 Si algo falla: anotar usuario, paso y el texto rojo del aviso, y pasármelo tal cual.

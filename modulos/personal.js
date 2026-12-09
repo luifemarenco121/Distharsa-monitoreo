@@ -1,7 +1,7 @@
 // Módulo PERSONAL: reportar acciones (rep_personal) con correlativo del
 // servidor, y mantenimiento de empleados con baja lógica y anulación de
 // acciones con motivo (empleados).
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 export default function Personal({ ctx, vista }) {
@@ -44,8 +44,8 @@ function Reportar({ ctx }) {
           <${Campo} label="Empleado" req><${BuscadorLista} items=${empleados} valor=${f.empleado_id} placeholder="Buscar empleado: escriba el nombre"
             extra=${(e) => e.area || ''} onElegir=${(e) => setF({ ...f, empleado_id: String(e.id) })} /><//>
           <${Campo} label="Fecha" req><input class="in" type="date" max=${hoyISO()} value=${f.fecha} onInput=${(e) => setF({ ...f, fecha: e.target.value })} /><//>
-          <${Campo} label="Tipo" req><select class="in" value=${f.tipo} onChange=${(e) => setF({ ...f, tipo: e.target.value })}>
-            <option value="">—</option>${tipos.map((x) => html`<option value=${x.codigo}>${x.nombre}</option>`)}</select><//>
+          <${Campo} label="Tipo" req><${Combo} valor=${f.tipo} placeholder="Escriba el tipo de acción" label="Tipo"
+            opciones=${tipos.map((x) => ({ v: x.codigo, t: x.nombre }))} onChange=${(v) => setF({ ...f, tipo: v })} /><//>
           ${t && t.requiere_hora && html`<${Campo} label="Hora" req><${HoraIn} valor=${f.hora} bad=${!f.hora} onHora=${(v) => setF({ ...f, hora: v })} /><//>`}
           <${Campo} cls="full" label="Detalle" req=${t && t.requiere_detalle}><textarea class="in" rows="2" value=${f.detalle} onInput=${(e) => setF({ ...f, detalle: e.target.value })}></textarea><//>
         </div>
