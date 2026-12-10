@@ -4,13 +4,16 @@
 // fecha de salida del pedido, monto y plazo. Bandeja de resolución
 // (aut_credito) con reglas de monto/mora y bloqueo de autoaprobación.
 import {
-  html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion,
+  html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion, Seg,
   BuscadorCliente, SelProducto, Combo, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
 , NumIn, BotonEliminar, esSupervision } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
 const NIVEL = { monitora: 1, supervisora: 2, gerencia: 3 };
+/* (paso 13) con saldo 0 la monitora dice qué tipo de crédito es; lo ve quien autoriza */
+const TIPO_CRED = [{ v: 'nuevo', l: 'Crédito nuevo' }, { v: 'ya_compra', l: 'Ya nos compra a crédito' }];
+export const tipoCredTxt = (t) => (TIPO_CRED.find((x) => x.v === t) || {}).l || '';
 
 /* Misma fórmula que priv.rotacion_de en el servidor (que es la que vale) */
 export function rotacionDe(compras, saldo) {
@@ -46,7 +49,7 @@ function Nueva({ ctx }) {
 function Form({ ctx, d }) {
   const p = ctx.params;
   const [cli, setCli] = useState(d.cli);
-  const [f, setF] = useState({ saldo_actual: null, compras_4_semanas: null,
+  const [f, setF] = useState({ saldo_actual: null, compras_4_semanas: null, tipo_credito: '',
     fecha_salida_pedido: '', plazo_dias: null, justificacion: '' });
   const [prods, setProds] = useState(d.consumo.length ? d.consumo.map((x) => ({ producto: x.producto, cantidad: x.cantidad, precio: x.precio }))
     : [{ producto: '', cantidad: null, precio: null }]);
@@ -63,6 +66,8 @@ function Form({ ctx, d }) {
   if (!prods.some((x) => x.producto)) faltas.push('Al menos un producto');
   if (f.saldo_actual == null || f.saldo_actual < 0) faltas.push('Saldo actual del cliente');
   if (f.compras_4_semanas == null || f.compras_4_semanas < 0) faltas.push('Compras de las últimas 4 semanas');
+  const saldoCero = f.saldo_actual === 0;
+  if (saldoCero && !f.tipo_credito) faltas.push('Tipo de crédito (saldo 0)');
   const rot = rotacionDe(f.compras_4_semanas, f.saldo_actual);
 
   async function enviar() {
@@ -71,6 +76,7 @@ function Form({ ctx, d }) {
       await accion(() => q(sb.from('solicitudes_credito').insert({
         cliente: cli.codigo, llamada_id: p.llamada || null, bloque_id: p.bloque ? Number(p.bloque) : null,
         ...f, fecha_salida_pedido: f.fecha_salida_pedido || null, justificacion: f.justificacion || null,
+        tipo_credito: saldoCero ? f.tipo_credito : null,
         monto_solicitado: total,   // el servidor lo vuelve a calcular: cantidad × precio
         productos_solicitados: usados.map((x) => ({ producto: x.producto, cantidad: x.cantidad, precio: x.precio }))
       }).select('id').single()), 'Solicitud de crédito enviada');
@@ -86,9 +92,11 @@ function Form({ ctx, d }) {
     ${cli && html`<${Card} titulo="Situación del cliente">
       <div class="grid">
         <${Campo} label="Saldo actual" req hint="Confírmelo con el cliente o con el estado de cuenta"><${NumIn} cls=${'in mono' + (f.saldo_actual == null ? ' bad' : '')} valor=${f.saldo_actual ?? ''} onNum=${(n) => setF({ ...f, saldo_actual: n })} /><//>
-        <${Campo} label="Compras últimas 4 semanas" req hint="Total en $ de lo que compró en las últimas 4 semanas"><${NumIn} cls=${'in mono' + (f.compras_4_semanas == null ? ' bad' : '')} valor=${f.compras_4_semanas ?? ''} onNum=${(n) => setF({ ...f, compras_4_semanas: n })} /><//>
+        <${Campo} label="Compras últimas 4 semanas" req hint="Total en $ de lo que compró en las últimas 4 semanas. Si no ha comprado (ej. reactivación), ponga 0."><${NumIn} cls=${'in mono' + (f.compras_4_semanas == null ? ' bad' : '')} valor=${f.compras_4_semanas ?? ''} onNum=${(n) => setF({ ...f, compras_4_semanas: n })} /><//>
         <${Campo} label="Rotación (calculada)" hint="Compras 4 semanas ÷ saldo. La calcula el sistema; no se edita.">
           <div class="ro mono">${rot.texto}</div><//>
+        ${saldoCero && html`<${Campo} cls="full" label="Tipo de crédito" req hint="Saldo 0: diga si es la primera vez que se le da crédito o si ya nos compra a crédito y hoy no debe nada.">
+          <${Seg} opciones=${TIPO_CRED} valor=${f.tipo_credito} mal=${!f.tipo_credito} onChange=${(v) => setF({ ...f, tipo_credito: v })} /><//>`}
       </div>
     <//>`}
     <${Card} titulo="Productos que solicita a crédito" acciones=${html`<${Btn} sm variant="ghost" onClick=${() => setProds(prods.concat([{ producto: '', cantidad: null, precio: null }]))}>+ Producto<//>`}>
@@ -123,7 +131,7 @@ function Mias({ ctx }) {
   }
   return html`<${Estado} c=${c}>${(l) => html`<${Card} titulo="Mis solicitudes de crédito" flush>
     ${!l.length ? html`<${Vacio} titulo="Sin solicitudes" />` : html`<div class="scroll"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Productos</th><th class="num">Monto</th><th>Sale</th><th>Estado</th><th>Resolución</th></tr></thead>
-      <tbody>${l.map((x) => html`<tr><td>${fecha(x.creado_en)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}</div></td><td class="small">${listaProds(x.productos_solicitados)}</td>
+      <tbody>${l.map((x) => html`<tr><td>${fecha(x.creado_en)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}${x.tipo_credito ? ' · ' + tipoCredTxt(x.tipo_credito) : ''}</div></td><td class="small">${listaProds(x.productos_solicitados)}</td>
         <td class="num">${dinero(x.monto_solicitado)}</td><td>${fecha(x.fecha_salida_pedido)}</td><td><${Chip} tono=${TONO[x.estado]}>${x.estado}<//></td>
         <td>${x.estado === 'pendiente' ? html`<${BotonEliminar} tipo="sol_credito" id=${x.id} que="la solicitud de crédito" onListo=${c.recargar} />`
           : x.resuelto_por_nombre ? html`${x.estado === 'aprobada' ? dinero(x.monto_autorizado) + ' · ' : ''}${x.resuelto_por_nombre} (${x.instancia})<div class="sub">${x.observaciones || ''}</div>` : '—'}</td></tr>`)}</tbody></table></div>`}
@@ -181,6 +189,7 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
     </div></div>
     <div style="padding:0 18px 14px"><div class="dl">
       <div><div class="k">Saldo</div><div class="v mono">${dinero(s.saldo_actual)}</div></div>
+      ${s.tipo_credito && html`<div><div class="k">Tipo de crédito</div><div class="v"><${Chip} tono=${s.tipo_credito === 'nuevo' ? 'amber' : 'teal'}>${tipoCredTxt(s.tipo_credito)}<//></div></div>`}
       <div><div class="k">Compras 4 semanas</div><div class="v mono">${s.compras_4_semanas == null ? '—' : dinero(s.compras_4_semanas)}</div></div>
       <div><div class="k">Rotación</div><div class="v mono">${s.compras_4_semanas == null ? (s.rotacion == null ? '—' : num(s.rotacion) + ' (anterior)') : rotacionDe(s.compras_4_semanas, s.saldo_actual).texto}</div></div>
       <div><div class="k">Plazo</div><div class="v mono">${s.plazo_dias ?? '—'} días</div></div>

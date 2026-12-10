@@ -151,6 +151,14 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Autorizar precios, Seguimiento y Exportar muestran lo escrito en "Otro" (marcado "(otro)") mientras no se registre; nuestro producto sale marcado "(nuestro)".
 - Pruebas: 201 SQL OK; navegador t_paso12 (nuevo), t_negocio, t_resto, t_manual, t_admin, t_dbf, t_paso8, t_paso10, t_prohibido OK.
 
+## Paso 13 (2026-12-10): tipo de crédito con saldo 0
+
+- SQL: pegar `22_parche_tipo_credito.sql` (se puede pegar más de una vez). Debe terminar con columna=1, vista=1. No depende del reinicio (21).
+- Solicitud de crédito: si el saldo actual es 0, la monitora elige "Crédito nuevo" o "Ya nos compra a crédito" (obligatorio; el servidor también lo exige). Con saldo mayor que 0 no aparece.
+- Quien autoriza lo ve en Autorizar crédito; también sale en "Mis solicitudes" y en Exportar (columna "Tipo de crédito").
+- Compras de las últimas 4 semanas en 0 es válido (reactivación): la ayuda del campo lo dice.
+- Pruebas: 207 SQL OK; navegador t_paso13 (nuevo), t_negocio, t_resto, t_paso8, t_paso10, t_paso12, t_manual, t_admin OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

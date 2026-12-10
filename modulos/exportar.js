@@ -54,7 +54,7 @@ export default function Exportar() {
         libro['Créditos'] = l.map((x) => ({
           Id: x.id, Fecha: fecha(x.creado_en), Solicitó: x.solicitante_nombre, Código: x.cliente, Cliente: x.cliente_nombre,
           Productos: (x.productos_solicitados || []).map((p) => p.producto + (p.cantidad ? ' x' + p.cantidad : '') + (p.precio ? ' a $' + p.precio : '')).join(', '),
-          'Sale el pedido': x.fecha_salida_pedido, 'Monto solicitado (cant × precio)': x.monto_solicitado, 'Plazo (días)': x.plazo_dias, Saldo: x.saldo_actual,
+          'Sale el pedido': x.fecha_salida_pedido, 'Monto solicitado (cant × precio)': x.monto_solicitado, 'Plazo (días)': x.plazo_dias, Saldo: x.saldo_actual, 'Tipo de crédito': x.tipo_credito === 'nuevo' ? 'Crédito nuevo' : x.tipo_credito === 'ya_compra' ? 'Ya nos compra a crédito' : '',
           'Compras 4 semanas': x.compras_4_semanas, Rotación: x.rotacion, 'Origen rotación': x.rotacion_origen, Justificación: x.justificacion,
           Estado: x.estado, 'Monto autorizado': x.monto_autorizado, Resolvió: x.resuelto_por_nombre, Instancia: x.instancia, Observaciones: x.observaciones
         }));
