@@ -205,7 +205,7 @@ function Pendientes({ onCambio }) {
     const pend = todos.filter((x) => x.estado === 'pendiente');
     const res = todos.filter((x) => x.estado !== 'pendiente');
     return html`
-      <${Banner} tipo="info">Lo que las monitoras escribieron en "Otro" al registrar a quién le compra el cliente. Agréguelo (nuevo o uno que ya existe) y la llamada queda con el código correcto; así la próxima vez ya les sale en la lista.<//>
+      <${Banner} tipo="info">Lo que las monitoras escribieron en "Otro" en la llamada o en la solicitud de precio. Agréguelo (nuevo o uno que ya existe) y la llamada o solicitud queda con el código correcto; así la próxima vez ya les sale en la lista.<//>
       ${!pend.length ? html`<${Card}><${Vacio} titulo="Nada pendiente" /><//>` : pend.map((x) => html`<${Pendiente} key=${x.id} x=${x} d=${d} onListo=${listo} />`)}
       ${res.length > 0 && html`<button class="linkbtn" style="margin:6px 0 12px" onClick=${() => setVerResueltos(!verResueltos)}>${verResueltos ? 'Ocultar' : 'Ver'} resueltos (${res.length})</button>`}
       ${verResueltos && html`<${Card} flush><div class="scroll"><table><thead><tr><th>Escrito</th><th>Proveedor</th><th>Monitora</th><th>Resultado</th><th>Quién</th><th>Cuándo</th></tr></thead>
@@ -239,7 +239,7 @@ function Pendiente({ x, d, onListo }) {
           else if (art.startsWith('m:')) m = art.slice(2); else pr = art.slice(2);
         }
         return rpc('resolver_articulo_pendiente', { p_id: x.id, p_estado: 'agregado', p_proveedor: pc, p_marca: m, p_producto: pr });
-      }, 'Agregado: la llamada quedó con el código');
+      }, 'Agregado: quedó con el código');
       onListo();
     } catch (e) { /* aviso ya mostrado */ }
     setOcupado(false);
@@ -252,7 +252,7 @@ function Pendiente({ x, d, onListo }) {
     .concat(d.productos.filter((p) => p.activo).map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g: 'Tipo de producto (nuestro catálogo)' })));
   return html`<${Card} eyebrow=${(x.texto ? 'ARTÍCULO' : 'PROVEEDOR') + ' NUEVO · ' + fechaHora(x.creado_en)}
       titulo=${x.texto ? '"' + x.texto + '"' : '"' + x.proveedor_otro + '"'}>
-    <div class="small muted" style="margin-bottom:12px">Lo escribió ${x.reportado_por_nombre || '—'} en la llamada a <b>${x.cliente_actual}</b> · ${x.cliente_nombre || ''} ·
+    <div class="small muted" style="margin-bottom:12px">Lo escribió ${x.reportado_por_nombre || '—'} ${x.solicitud_precio_id ? 'en la solicitud de precio de' : 'en la llamada a'} <b>${x.cliente_actual}</b> · ${x.cliente_nombre || ''} ·
       proveedor: <b>${provNuevo ? x.proveedor_otro + ' (no registrado)' : nombreProv(x.proveedor)}</b></div>
     <div class="grid">
       <${Campo} label="Proveedor">

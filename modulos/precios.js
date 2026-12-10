@@ -10,8 +10,16 @@ import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
 const PAGO = ['Contado', 'Crédito', 'Mixto', 'No dijo'];
 const TONO = { pendiente: '', aprobada: 'teal', rechazada: 'red', anulada: '' };
 let n = 0;
-const filaVacia = () => ({ _id: ++n, marca_competencia: '', producto: '', competidor: '', precio_competencia: null,
+// que: 'm:MARCA' (de la competencia), 'p:CODIGO' (nuestro producto, que la competencia también vende) u 'otro' (texto libre)
+const filaVacia = () => ({ _id: ++n, que: '', que_otro: '', producto: '', competidor: '', competidor_otro: '', precio_competencia: null,
   precio_actual: null, fuente: '', precio_solicitado: null, cantidad: null, unidad: '', frecuencia: '' });
+const opcionesMarca = (d) => [{ v: '', t: '— (no sabe / sin marca)' }]
+  .concat(d.marcas.map((m) => ({ v: 'm:' + m.codigo, t: m.codigo, g: 'Marcas de la competencia' })))
+  .concat(d.productos.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g: 'Nuestros productos (que también vende la competencia)' })))
+  .concat([{ v: 'otro', t: 'Otro (no está en la lista)', g: 'Otro' }]);
+/* para mostrar lo que compra y a quién, con lo escrito en "Otro" mientras la supervisora no lo registre */
+export const marcaTxt = (i) => i.marca_competencia || (i.producto_competencia ? i.producto_competencia + ' (nuestro)' : '') || (i.marca_otra ? i.marca_otra + ' (otro)' : '');
+export const competidorTxt = (i) => i.competidor || (i.competidor_otro ? i.competidor_otro + ' (otro)' : '');
 
 export default function Precios({ ctx, vista }) {
   return vista === 'autorizar' ? html`<${Autorizar} ctx=${ctx} />` : html`<${Solicitar} ctx=${ctx} />`;
@@ -46,9 +54,11 @@ function Form({ ctx, d }) {
   const [cab, setCab] = useState({ ha_comprado: '', prueba: '', prestara_factura: '', forma_pago: '', urgente: false, info_adicional: '' });
   // si viene de una llamada, se precargan las líneas de competencia que dijo el cliente
   const [filas, setFilas] = useState(() => {
-    const deLlamada = d.consumo.filter((c) => c.marca_competencia || (c.producto && c.nos_compra === false)).map((c) => ({
-      ...filaVacia(), marca_competencia: c.marca_competencia || '', producto: c.producto || eqDe(c.marca_competencia),
-      competidor: c.proveedor && c.proveedor !== 'DISTHARSA' ? c.proveedor : '', precio_competencia: c.precio,
+    const deLlamada = d.consumo.filter((c) => c.nos_compra === false).map((c) => ({
+      ...filaVacia(), que: c.marca_competencia ? 'm:' + c.marca_competencia : c.producto ? 'p:' + c.producto : c.marca_otra ? 'otro' : '',
+      que_otro: c.marca_otra || '', producto: c.producto || eqDe(c.marca_competencia),
+      competidor: c.proveedor_otro ? 'otro' : c.proveedor && c.proveedor !== 'DISTHARSA' ? c.proveedor : '', competidor_otro: c.proveedor_otro || '',
+      precio_competencia: c.precio,
       cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: c.frecuencia || ''
     }));
     return deLlamada.length ? deLlamada : [filaVacia()];
@@ -71,7 +81,8 @@ function Form({ ctx, d }) {
   filas.forEach((f, i) => {
     if (!f.producto) faltas.push(`Fila ${i + 1}: nuestro producto`);
     if (f.precio_competencia == null) faltas.push(`Fila ${i + 1}: precio de la competencia`);
-    if (!f.competidor) faltas.push(`Fila ${i + 1}: a quién le compra`);
+    if (!f.competidor || (f.competidor === 'otro' && !f.competidor_otro.trim())) faltas.push(`Fila ${i + 1}: a quién le compra`);
+    if (f.que === 'otro' && !f.que_otro.trim()) faltas.push(`Fila ${i + 1}: escriba la marca que compra`);
   });
   if (!cab.forma_pago) faltas.push('Forma de pago');
 
@@ -80,7 +91,16 @@ function Form({ ctx, d }) {
     try {
       await accion(() => rpc('crear_solicitud_precio', {
         p_cab: { ...cab, cliente: cli.codigo, llamada_id: p.llamada || null, bloque_id: p.bloque || null },
-        p_items: filas.map(({ _id, _precioDe, fuente, ...f }) => ({ ...f, frecuencia: frecOk(f.frecuencia) ? f.frecuencia.trim() : null }))
+        p_items: filas.map((f) => ({
+          producto: f.producto, precio_actual: f.precio_actual, precio_competencia: f.precio_competencia,
+          precio_solicitado: f.precio_solicitado, cantidad: f.cantidad, unidad: f.unidad,
+          frecuencia: frecOk(f.frecuencia) ? f.frecuencia.trim() : null,
+          marca_competencia: f.que.startsWith('m:') ? f.que.slice(2) : null,
+          producto_competencia: f.que.startsWith('p:') ? f.que.slice(2) : null,
+          marca_otra: f.que === 'otro' ? f.que_otro.trim() : null,
+          competidor: f.competidor && f.competidor !== 'otro' ? f.competidor : null,
+          competidor_otro: f.competidor === 'otro' ? f.competidor_otro.trim() : null
+        }))
       }), 'Solicitud enviada');
       if (p.luego === 'credito') ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente });
       else ctx.navegar('sol-precio', { tab: 'seguimiento' });
@@ -101,19 +121,25 @@ function Form({ ctx, d }) {
       ${filas.map((f, i) => {
         const dif = f.precio_actual != null && f.precio_competencia != null ? f.precio_actual - f.precio_competencia : null;
         const pct = dif != null && f.precio_competencia ? (dif / f.precio_competencia) * 100 : null;
-        const eqs = f.marca_competencia ? d.equivalencias.filter((e) => e.marca === f.marca_competencia).map((e) => e.producto) : [];
+        const marca = f.que.startsWith('m:') ? f.que.slice(2) : '';
+        const eqs = marca ? d.equivalencias.filter((e) => e.marca === marca).map((e) => e.producto) : [];
         return html`<div class="ficha-l ok" key=${f._id}>
           <div class="row" style="justify-content:space-between;margin-bottom:6px"><b class="mono">#${i + 1}</b>
             ${filas.length > 1 && html`<button class="rm" onClick=${() => setFilas((fs) => fs.filter((x) => x._id !== f._id))}>×</button>`}</div>
           <div class="fila">
-            <${Campo} label="Marca que compra"><${Combo} valor=${f.marca_competencia} placeholder="Escriba la marca" label="Marca que compra"
-              opciones=${[{ v: '', t: '— (otra / sin marca)' }].concat(d.marcas.map((m) => ({ v: m.codigo, t: m.codigo })))}
-              onChange=${(v) => setF(f._id, { marca_competencia: v, producto: f.producto || eqDe(v) })} /><//>
-            <${Campo} label="Nuestro producto" req hint=${eqs.length ? 'Equivalentes: ' + eqs.join(', ') : f.marca_competencia ? 'Marca sin equivalente definido' : ''} warn=${f.marca_competencia && !eqs.length}>
+            <${Campo} label="Marca que compra"><${Combo} valor=${f.que} placeholder="Escriba la marca" label="Marca que compra"
+              opciones=${opcionesMarca(d)}
+              onChange=${(v) => setF(f._id, { que: v || '', producto: f.producto || (v && v.startsWith('m:') ? eqDe(v.slice(2)) : v && v.startsWith('p:') ? v.slice(2) : '') })} />
+              ${f.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Marca que compra (como lo dice el cliente)" value=${f.que_otro} onInput=${(e) => setF(f._id, { que_otro: e.target.value })} />
+                <div class="hint">No está registrada: le llega aviso a la supervisora para agregarla.</div>`}<//>
+            <${Campo} label="Nuestro producto" req hint=${eqs.length ? 'Equivalentes: ' + eqs.join(', ') : marca ? 'Marca sin equivalente definido' : ''} warn=${marca && !eqs.length}>
               <${SelProducto} valor=${f.producto} productos=${d.productos} onChange=${(v) => setF(f._id, { producto: v || '' })} /><//>
             <${Campo} label="Le compra a" req><${Combo} valor=${f.competidor} placeholder="Escriba el proveedor" label="Le compra a"
-              opciones=${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.codigo, sub: a.nombre && a.nombre !== a.codigo ? a.nombre : '' }))}
-              onChange=${(v) => setF(f._id, { competidor: v })} /><//>
+              opciones=${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.codigo, sub: a.nombre && a.nombre !== a.codigo ? a.nombre : '' }))
+                .concat([{ v: 'otro', t: 'Otro (escribir)' }])}
+              onChange=${(v) => setF(f._id, { competidor: v || '' })} />
+              ${f.competidor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${f.competidor_otro} onInput=${(e) => setF(f._id, { competidor_otro: e.target.value })} />
+                <div class="hint">Proveedor no registrado: le llega aviso a la supervisora para agregarlo.</div>`}<//>
             <${Campo} label="Precio competencia" req><${NumIn} cls="in mono" valor=${f.precio_competencia ?? ''} onNum=${(n) => setF(f._id, { precio_competencia: n })} /><//>
             <${Campo} label="Nuestro precio actual" hint=${f.fuente}><${NumIn} cls="in mono" valor=${f.precio_actual ?? ''} onNum=${(n) => setF(f._id, { precio_actual: n })} /><//>
             <${Campo} label="Diferencia"><div class=${'ro dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : (dif > 0 ? '+' : '') + dinero(dif) + ' (' + num(pct, 1) + '%)'}</div><//>
@@ -167,7 +193,7 @@ function Seguimiento({ ctx }) {
             : g.every((i) => i.cliente_enterado_en) ? html`<${Chip} tono="teal">cliente enterado<//>` : ''}
             ${g.every((i) => i.estado === 'pendiente') && html`<${BotonEliminar} tipo="sol_precio" id=${s.solicitud_id} que="la solicitud de precio" onListo=${c.recargar} />`}</div></div>
         <div class="scroll"><table><thead><tr><th>Producto</th><th>Competencia</th><th class="num">Solicitado</th><th>Estado</th><th class="num">Autorizado</th><th>Por</th><th>Comentario</th></tr></thead>
-        <tbody>${g.map((i) => html`<tr><td class="mono">${i.producto}</td><td>${i.marca_competencia || '—'} · ${dinero(i.precio_competencia)}</td>
+        <tbody>${g.map((i) => html`<tr><td class="mono">${i.producto}</td><td>${marcaTxt(i) || '—'} · ${dinero(i.precio_competencia)}</td>
           <td class="num">${dinero(i.precio_solicitado)}</td><td><${Chip} tono=${TONO[i.estado]}>${i.estado}<//></td>
           <td class="num">${dinero(i.precio_autorizado)}</td><td>${i.resuelto_por_nombre ? i.resuelto_por_nombre + ' · ' + (i.referencia_autorizacion || '') : '—'}</td>
           <td>${i.comentario || ''}${i.cliente_enterado_en ? html`<div class="sub">Enterado ${fechaHora(i.cliente_enterado_en)}</div>` : ''}</td></tr>`)}</tbody></table></div>
@@ -222,8 +248,8 @@ function FilaAut({ i, ctx, propia, pendientes, onListo }) {
     if (!r.length) throw new Error('No se pudo resolver (sin permiso o ya resuelto).');
     onListo();
   }
-  const prod = html`<td><b class="mono">${i.producto}</b>${i.marca_competencia ? html`<div class="sub">vs ${i.marca_competencia}</div>` : ''}</td>
-    <td>${i.competidor || i.competidor_otro || '—'}<div class="sub">${dinero(i.precio_competencia)}</div></td>
+  const prod = html`<td><b class="mono">${i.producto}</b>${marcaTxt(i) ? html`<div class="sub">vs ${marcaTxt(i)}</div>` : ''}</td>
+    <td>${competidorTxt(i) || '—'}<div class="sub">${dinero(i.precio_competencia)}</div></td>
     <td class="num">${dinero(i.precio_actual)}</td>
     <td class=${'num dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : dinero(dif)}</td>
     <td class="num">${dinero(i.precio_solicitado)}</td><td class="mono">${num(i.cantidad)}</td>`;

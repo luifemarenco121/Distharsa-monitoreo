@@ -43,7 +43,7 @@ export default function Exportar() {
         const l = await todas(() => sb.from('v_precio_items').select('*').gte('creado_en', ini(desde)).lt('creado_en', fin(hasta)).order('creado_en'));
         libro['Solicitudes de precio'] = l.map((x) => ({
           Solicitud: x.solicitud_id, Fecha: fecha(x.creado_en), Solicitó: x.solicitante_nombre, Código: x.cliente, Cliente: x.cliente_nombre, Urgente: x.urgente ? 'Sí' : '',
-          Producto: x.producto, 'Marca competencia': x.marca_competencia, Competidor: x.competidor, 'Precio competencia': x.precio_competencia,
+          Producto: x.producto, 'Marca competencia': x.marca_competencia || x.producto_competencia || x.marca_otra, Competidor: x.competidor || x.competidor_otro, 'Precio competencia': x.precio_competencia,
           'Precio actual': x.precio_actual, 'Precio solicitado': x.precio_solicitado, Cantidad: x.cantidad, 'Forma de pago': x.forma_pago,
           Estado: x.estado, 'Precio autorizado': x.precio_autorizado, Resolvió: x.resuelto_por_nombre, Referencia: x.referencia_autorizacion,
           Resuelto: x.resuelto_en ? fecha(x.resuelto_en) : '', Comentario: x.comentario, 'Cliente enterado': x.cliente_enterado_en ? fecha(x.cliente_enterado_en) : ''

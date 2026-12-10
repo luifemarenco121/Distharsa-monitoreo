@@ -142,6 +142,15 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Competencia: "Qué le compra" muestra los artículos del proveedor y además TODOS nuestros productos (la competencia también vende West, etc.). Al cerrar la llamada, lo que se registró queda asignado a ese proveedor para la próxima vez.
 - Pruebas: 189 SQL OK; navegador t_paso10, t_manual, t_negocio, t_paso8, t_admin, t_resto, t_dbf, t_prohibido OK.
 
+## Paso 12 (2026-12-10): solicitud de precio con nuestros productos y "Otro"
+
+- SQL: pegar `20_parche_precio_otro.sql` (requiere 19; se puede pegar más de una vez). Debe terminar con columnas=2, trigger=1, origen=1.
+- "Marca que compra" muestra las marcas de la competencia, TODOS nuestros productos (ej. West, porque la competencia también lo vende) y "Otro" con texto libre. Al elegir uno nuestro, "Nuestro producto" se llena solo.
+- "Le compra a" tiene "Otro" con texto libre para un proveedor que no está en la lista (ej. una SD de la zona).
+- Cada "Otro" le llega a la supervisora en Administración → Artículos nuevos, con aviso en la campana. Si la llamada y su solicitud dicen lo mismo, queda un solo pendiente. Al agregarlo, la llamada y la solicitud quedan con el código correcto. Lo registrado (proveedor + artículo) queda asignado a ese proveedor.
+- Autorizar precios, Seguimiento y Exportar muestran lo escrito en "Otro" (marcado "(otro)") mientras no se registre; nuestro producto sale marcado "(nuestro)".
+- Pruebas: 201 SQL OK; navegador t_paso12 (nuevo), t_negocio, t_resto, t_manual, t_admin, t_dbf, t_paso8, t_paso10, t_prohibido OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
