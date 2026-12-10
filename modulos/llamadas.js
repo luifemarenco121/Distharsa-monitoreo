@@ -454,9 +454,27 @@ function Historial({ cliente, actual, saldoHoy }) {
   const c = useCarga(() => rpc('historial_cliente', { p_cliente: cliente, p_limite: 15 }), [cliente]);
   return html`<section class="card hist-card">
     <header><div><div class="eyebrow">HISTORIAL DEL CLIENTE</div><h3>Llamadas anteriores</h3></div></header>
-    <div class="body flush"><${Estado} c=${c}>${(l) => {
+    <div class="body flush"><${Estado} c=${c}>${(l) => html`${histNuevas(l, actual)}<${HistAntes} cliente=${cliente} abrir=${!l.some((h) => h.id !== actual)} />`}<//></div>
+  </section>`;
+}
+/* (paso 14) llamadas de antes del sistema (Excel), plegadas, de la más reciente a la más vieja */
+function HistAntes({ cliente, abrir }) {
+  const [abierto, setAbierto] = useState(!!abrir);
+  const c = useCarga(() => q(sb.from('llamadas_historicas').select('id, fecha, quien, texto').eq('cliente', cliente)
+    .order('fecha', { ascending: false, nullsFirst: false }).limit(500)), [cliente]);
+  if (!c.datos || !c.datos.length) return null;
+  const l = c.datos;
+  return html`<div class="hist-antes">
+    <button class="linkbtn hist-antes-btn" onClick=${() => setAbierto(!abierto)}>${abierto ? '▾' : '▸'} Antes del sistema (${l.length})</button>
+    ${abierto && html`<div class="hist-lista">${l.map((h) => html`<div class="hist-item" key=${'h' + h.id}>
+      <div class="hist-top"><b>${h.fecha ? fecha(h.fecha) : 'sin fecha'}</b>${h.quien ? html` · <span class="muted">${h.quien}</span>` : ''} <span class="chip-hist">histórica</span></div>
+      <div class="hist-resumen">${h.texto}</div></div>`)}</div>`}
+  </div>`;
+}
+function histNuevas(l, actual) {
+  {
       const otras = l.filter((h) => h.id !== actual);
-      if (!otras.length) return html`<div class="empty" style="padding:22px 16px">Primera llamada registrada a este cliente.</div>`;
+      if (!otras.length) return html`<div class="empty" style="padding:22px 16px">Sin llamadas en el sistema todavía.</div>`;
       return html`<div class="hist-lista">${otras.map((h) => html`<div class="hist-item" key=${h.id}>
         <div class="hist-top"><b>${fecha(h.fecha)}</b> <span class="muted">${hora(h.inicio)}</span> · ${h.propia ? 'usted' : h.monitora}
           ${h.quien_atendio && h.quien_atendio !== 'Cliente' ? html` · <span class="muted">${h.quien_atendio}</span>` : ''}</div>
@@ -465,8 +483,7 @@ function Historial({ cliente, actual, saldoHoy }) {
           : html`<div class="hist-pend">${h.revision === 'devuelta' ? 'Devuelta para corregir' : 'En revisión'}: la supervisora aún no deja el resumen.</div>`}
         ${h.saldo_respuesta && html`<div class="hist-saldo">${textoSaldo(h)}</div>`}
       </div>`)}</div>`;
-    }}<//></div>
-  </section>`;
+  }
 }
 /* Llamada confirmada: solo lectura */
 function VistaLlamada({ ctx, d, ini, saldoRef }) {

@@ -159,6 +159,14 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Compras de las últimas 4 semanas en 0 es válido (reactivación): la ayuda del campo lo dice.
 - Pruebas: 207 SQL OK; navegador t_paso13 (nuevo), t_negocio, t_resto, t_paso8, t_paso10, t_paso12, t_manual, t_admin OK.
 
+## Paso 14 (2026-12-10): llamadas históricas (Excel "Observaciones de llamadas DAC 4")
+
+- SQL: pegar `23_llamadas_historicas.sql` (crea la tabla; se puede pegar más de una vez). Después, en orden, `historico/23_carga_parte_1.sql` … `_9.sql` (cada una ~0.8 MB; cada una termina con cargadas = esperadas). Volver a pegar una parte la reemplaza, no duplica.
+- Tabla aparte `llamadas_historicas`: no cuenta para la meta, no pasa por verificación, no genera avisos. El reinicio (21) no la toca.
+- En la llamada, "Llamadas anteriores" muestra abajo "Antes del sistema (N)": abierto solo si el cliente no tiene llamadas nuevas; plegado si ya tiene.
+- Cargado: 10 hojas "Ruta…", 1,092 clientes, 17,764 llamadas (2002–2026). Prospectos sin código: no se cargan (Luis). 5 códigos corregidos por nombre exacto; 5 dudosos esperan respuesta de Luis (irán en una parte aparte).
+- Pruebas: 207 SQL OK; navegador t_paso14 (nuevo), t_negocio, t_manual, t_paso8, t_paso10, t_resto OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
