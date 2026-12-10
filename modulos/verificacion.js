@@ -10,7 +10,6 @@ import {
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
-const RESUMEN_MAX = 400;
 const difSaldo = (l) => Math.round((Number(l.saldo_segun_cliente) - Number(l.saldo_al_llamar || 0)) * 100) / 100;
 function chipSaldo(l) {
   if (l.saldo_respuesta === 'dio_saldo') {
@@ -18,6 +17,7 @@ function chipSaldo(l) {
     return Math.abs(d) < 0.01 ? html`<${Chip} tono="teal">cuadra<//>` : html`<${Chip} tono="red">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}<//>`;
   }
   if (l.saldo_respuesta === 'contado') return html`<span class="small muted">contado</span>`;
+  if (l.saldo_respuesta === 'credito_cero') return html`<span class="small muted">crédito, saldo 0</span>`;
   if (l.saldo_respuesta === 'no_sabe') return html`<span class="small muted">no sabe</span>`;
   if (l.saldo_respuesta === 'no_pregunto') return html`<span class="small muted">no se preguntó</span>`;
   return html`<span class="small muted">—</span>`;
@@ -29,6 +29,7 @@ function textoSaldo(l) {
       ${Math.abs(d) < 0.01 ? html` <${Chip} tono="teal">cuadra<//>` : html` <${Chip} tono="red">diferencia ${dinero(Math.abs(d))} ${d > 0 ? 'de más' : 'de menos'}<//>`}`;
   }
   if (l.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
+  if (l.saldo_respuesta === 'credito_cero') return 'Cliente de crédito con saldo 0';
   if (l.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
   if (l.saldo_respuesta === 'no_pregunto') return 'No se preguntó';
   return '—';
@@ -109,7 +110,7 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
   const competencia = (cons.datos || []).filter((c) => !c.nos_compra);
   const propia = l.monitora_id === ctx.uid;
   const [resumen, setResumen] = useState(l.resumen_supervisora || '');
-  const resumenOk = resumen.trim().length > 0 && resumen.length <= RESUMEN_MAX;
+  const resumenOk = resumen.trim().length > 0;
   async function revisar(revision, motivo) {
     const cambios = { revision, revision_motivo: motivo || null };
     if (revision === 'confirmada') cambios.resumen_supervisora = resumen.trim();
@@ -131,6 +132,7 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     if (l.saldo_respuesta === 'dio_saldo') lin.push(`Saldo: el cliente dice ${dinero(l.saldo_segun_cliente)}; sistema ${dinero(l.saldo_al_llamar)}`);
     else if (l.saldo_respuesta === 'no_sabe') lin.push('Saldo: el cliente no lo supo');
     else if (l.saldo_respuesta === 'contado') lin.push('Saldo: cliente de contado');
+    else if (l.saldo_respuesta === 'credito_cero') lin.push('Saldo: cliente de crédito con saldo 0');
     if (l.no_nos_compra) lin.push('Nos compra: nada');
     else if (nuestras.length) lin.push('Nos compra: ' + nuestras.map((c) => `${c.producto} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
     if (competencia.length) lin.push('Competencia: ' + competencia.map((c) => `${c.proveedor || c.proveedor_otro || '?'} ${c.marca_competencia || c.producto || c.marca_otra || ''} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
@@ -186,12 +188,12 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     </div>
     ${!propia && html`<div class="block resumen-sup">
       <label class="lbl">Resumen para la próxima llamada ${l.revision !== 'confirmada' ? html`<span class="req">*</span>` : ''}</label>
-      <textarea class="in" rows="3" maxlength=${RESUMEN_MAX} placeholder="Solo lo importante: compromisos de pago, a qué hora llamar, reclamos pendientes, precios ofrecidos…"
+      <textarea class="in" rows="4" placeholder="Solo lo importante: compromisos de pago, a qué hora llamar, reclamos pendientes, precios ofrecidos…"
         value=${resumen} onInput=${(e) => setResumen(e.target.value)}></textarea>
       <div class="row" style="justify-content:space-between;margin-top:6px">
         <div class="hint" style="margin:0">Es lo ÚNICO que verán las monitoras de esta llamada en el historial del cliente.</div>
         <div class="row" style="gap:10px"><${Btn} sm variant="ghost" onClick=${() => setResumen('Sin novedades')}>Sin novedades<//>
-          <span class=${'mono small ' + (resumen.length > RESUMEN_MAX - 40 ? 'warn-txt' : 'muted')}>${resumen.length}/${RESUMEN_MAX}</span></div>
+</div>
       </div>
     </div>`}
     <div class="row end" style="margin-top:20px">

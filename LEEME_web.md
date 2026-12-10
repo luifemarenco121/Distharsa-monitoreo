@@ -134,6 +134,14 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Arranque: cada marca de la competencia queda asignada a su fabricante, y lo que ya se registró en llamadas, a su proveedor.
 - Pruebas: 186 SQL OK; navegador t_paso10, t_admin, t_manual, t_resto, t_negocio, t_prohibido, t_paso8, t_dbf OK.
 
+## Paso 11 (2026-12-10): resumen sin límite, crédito saldo 0, competencia con nuestros productos
+
+- SQL: pegar `19_parche_resumen_credito0.sql` (requiere 18; se puede pegar más de una vez).
+- El resumen de la supervisora ya no tiene límite de caracteres.
+- Confirmación de saldo: opción "Crédito, saldo 0" (cliente de crédito sin deuda), aparte de "Contado".
+- Competencia: "Qué le compra" muestra los artículos del proveedor y además TODOS nuestros productos (la competencia también vende West, etc.). Al cerrar la llamada, lo que se registró queda asignado a ese proveedor para la próxima vez.
+- Pruebas: 189 SQL OK; navegador t_paso10, t_manual, t_negocio, t_paso8, t_admin, t_resto, t_dbf, t_prohibido OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

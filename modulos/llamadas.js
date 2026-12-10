@@ -17,7 +17,7 @@ let idLocal = 0;
 const nuevoId = () => 'f' + (++idLocal);
 const filaNos = () => ({ _id: nuevoId(), producto: null, cantidad: null, frecuencia: '', unidad: null, precio: null });
 const frecBase = (f) => f || '';
-/* (paso 10) "Qué le compra": solo los artículos asignados a ese proveedor, más "Otro".
+/* (paso 10) "Qué le compra": los artículos asignados a ese proveedor, todos nuestros productos y "Otro".
    Con proveedor no registrado salen todos los artículos. Lo ya elegido siempre se muestra. */
 function opcionesQue(d, x) {
   if (!x.proveedor) return [];
@@ -26,8 +26,11 @@ function opcionesQue(d, x) {
   const marcas = d.marcas.filter((m) => !asig || asig.some((a) => a.marca === m.codigo) || x.que === 'm:' + m.codigo);
   const prods = d.productos.filter((p) => (asig ? asig.some((a) => a.producto === p.codigo) : false) || x.que === 'p:' + p.codigo);
   const g = asig ? 'Artículos de ' + nomP : 'Artículos registrados';
+  // la competencia también vende nuestros productos (ej. West): siempre salen todos, aparte
+  const nuestros = d.productos.filter((p) => !prods.includes(p));
   return marcas.map((m) => ({ v: 'm:' + m.codigo, t: m.codigo, g }))
     .concat(prods.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g })))
+    .concat(nuestros.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g: 'Nuestros productos (que también vende la competencia)' })))
     .concat([{ v: 'otro', t: 'Otro (no está en la lista)', g: 'Otro' }]);
 }
 const filaComp = () => ({ _id: nuevoId(), proveedor: '', proveedor_otro: '', que: '', que_otro: '', cantidad: null, frecuencia: '', unidad: null, precio: null });
@@ -416,7 +419,7 @@ const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor
 // =====================================================================
 // Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
 // =====================================================================
-const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'contado', l: 'Contado' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
+const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'contado', l: 'Contado' }, { v: 'credito_cero', l: 'Crédito, saldo 0' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
 function Diferencia({ cliente, sistema }) {
   if (cliente === null || cliente === undefined) return null;
   const dif = Math.round((Number(cliente) - Number(sistema || 0)) * 100) / 100;
@@ -441,6 +444,7 @@ function SaldoConf({ saldo, setSaldo, saldoRef }) {
 export function textoSaldo(h) {
   if (h.saldo_respuesta === 'dio_saldo') return html`Saldo según cliente <b class="mono">${dinero(h.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(h.saldo_al_llamar)}</span> <${Diferencia} cliente=${h.saldo_segun_cliente} sistema=${h.saldo_al_llamar} />`;
   if (h.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
+  if (h.saldo_respuesta === 'credito_cero') return 'Cliente de crédito con saldo 0';
   if (h.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
   if (h.saldo_respuesta === 'no_pregunto') return 'No se preguntó el saldo';
   return '';
