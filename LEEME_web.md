@@ -167,6 +167,21 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Cargado: 10 hojas "Ruta…", 1,092 clientes, 17,764 llamadas (2002–2026). Prospectos sin código: no se cargan (Luis). 5 códigos corregidos por nombre exacto; 5 dudosos esperan respuesta de Luis (irán en una parte aparte).
 - Pruebas: 207 SQL OK; navegador t_paso14 (nuevo), t_negocio, t_manual, t_paso8, t_paso10, t_resto OK.
 
+## Paso 15 (2026-12-10): historial del cliente en Verificación
+
+- Sin SQL (historial_cliente ya permitía el módulo de verificación; llamadas_historicas la leen todos los usuarios activos).
+- Al abrir una llamada en Verificación, a la derecha sale el mismo panel de las monitoras: "Llamadas anteriores" (con el resumen que dejó la supervisora) y "Antes del sistema". La llamada que se está revisando no aparece en la lista.
+- Cambian: modulos/verificacion.js, modulos/llamadas.js (Historial exportado), styles.css.
+- Pruebas: navegador t_paso15 (nuevo), t_negocio, t_paso8, t_resto, t_paso14, t_manual OK.
+
+## Paso 16: diferencia de saldo (sistema contra cliente)
+
+- SQL: `24_parche_diferencia_saldo.sql` (columnas `saldo_motivo` y `saldo_motivo_detalle` en llamadas, `guardar_llamada` exige motivo al cerrar si no cuadra, vista `v_saldo_diferencias`, aviso `saldo_robo` a supervisora y gerencia).
+- Diferencia = lo que dice el cliente (Contado y "Crédito, saldo 0" cuentan como $0) menos el saldo del sistema el día de la llamada. "No sabe" y "No se preguntó" no generan diferencia.
+- Si no cuadra, la monitora elige: No se acordaba, Pago no aplicado, Posible robo o desvío (detalle obligatorio, avisa al cerrar) u Otro (detalle obligatorio).
+- Verificación: el detalle muestra siempre Sistema · Cliente · diferencia · motivo; pestaña "Diferencias de saldo" con filtro por fechas, ruta y motivo, y resumen por ruta.
+- Archivos: modulos/llamadas.js, modulos/verificacion.js, styles.css, ui.js (avisos de robo en rojo). md5 en md5_web_paso16.txt.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

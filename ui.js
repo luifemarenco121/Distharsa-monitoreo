@@ -449,7 +449,7 @@ export function Notificaciones({ uid }) {
           <button class="close" title="Cerrar" onClick=${() => setAbierto(false)}>×</button></div></header>
       <div class="notif-lista">
         ${!vistas.length ? html`<div class="empty" style="padding:26px 14px">${soloNuevas ? 'No tiene notificaciones pendientes.' : 'Sin notificaciones.'}</div>`
-          : vistas.map((n) => html`<button key=${n.id} class=${'notif-item ' + (n.leida ? 'leida ' : '') + (/rechaz|devuelta/.test(n.tipo) ? 'mala' : /aprob|confirm/.test(n.tipo) ? 'buena' : '')} onClick=${() => abrir(n)}>
+          : vistas.map((n) => html`<button key=${n.id} class=${'notif-item ' + (n.leida ? 'leida ' : '') + (/rechaz|devuelta|robo/.test(n.tipo) ? 'mala' : /aprob|confirm/.test(n.tipo) ? 'buena' : '')} onClick=${() => abrir(n)}>
             <div class="t">${n.titulo}</div>${n.texto && html`<div class="x">${n.texto}</div>`}<div class="w">${tiempoRel(n.creada)}</div></button>`)}
       </div>
       ${sinLeer.length > 0 && html`<footer><button onClick=${todas}>Marcar todas como leídas</button></footer>`}

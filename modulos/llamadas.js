@@ -177,7 +177,8 @@ function desdeGuardado(ll, cli, uc) {
   }
   const form = p.form || { quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
     tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' };
-  const saldo = { resp: ll.saldo_respuesta || '', monto: ll.saldo_segun_cliente === null || ll.saldo_segun_cliente === undefined ? null : Number(ll.saldo_segun_cliente) };
+  const saldo = { resp: ll.saldo_respuesta || '', monto: ll.saldo_segun_cliente === null || ll.saldo_segun_cliente === undefined ? null : Number(ll.saldo_segun_cliente),
+    motivo: ll.saldo_motivo || '', detalle: ll.saldo_motivo_detalle || '' };
   if (p.version === 2) {
     return { form, saldo, bloques: p.bloques || [], nota: ll.nota_original || '', comentarios: ll.comentarios_cliente || '',
       noNos: !!ll.no_nos_compra, nos: (p.nos_compra || []).map((x) => ({ ...x, _id: nuevoId() })),
@@ -235,6 +236,11 @@ function Formulario({ ctx, d, onRecargar }) {
   if (!noContesto) {
     if (!saldo.resp) faltas.push('Confirmación de saldo: elija una opción');
     if (saldo.resp === 'dio_saldo' && saldo.monto === null) faltas.push('Escriba el saldo que dice el cliente');
+    const dif = difSaldo(saldo.resp, saldo.monto, saldoRef);
+    if (dif !== null && Math.abs(dif) >= 0.01) {
+      if (!saldo.motivo) faltas.push('El saldo no cuadra con el sistema: elija el motivo de la diferencia');
+      else if (MOTIVO_DETALLE.includes(saldo.motivo) && !saldo.detalle.trim()) faltas.push('Explique en una línea el motivo de la diferencia de saldo');
+    }
     if (!noNos && !nos.length) faltas.push('Registre lo que nos compra o marque "No nos compra nada"');
     if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); if (!frecOk(x.frecuencia)) faltas.push(`Nos compra, fila ${i + 1}: cada cuánto compra`); });
     comp.forEach((x, i) => {
@@ -266,6 +272,8 @@ function Formulario({ ctx, d, onRecargar }) {
       ...form, nota_original: nota, comentarios_cliente: '', no_nos_compra: !noContesto && noNos,
       saldo_respuesta: noContesto ? null : saldo.resp || null,
       saldo_segun_cliente: !noContesto && saldo.resp === 'dio_saldo' ? saldo.monto : null,
+      saldo_motivo: !noContesto && saldo.motivo ? saldo.motivo : null,
+      saldo_motivo_detalle: !noContesto && saldo.motivo ? saldo.detalle.trim() || null : null,
       datos_autorizados: { version: 2, form, bloques, nos_compra: limpia(nosFinal), competencia: limpia(compFinal), acciones: acc },
       bloques, consumo,
       baja: acc.baja && !d.bajaPrevia.length ? acc.baja : null
@@ -420,13 +428,30 @@ const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor
 // Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
 // =====================================================================
 const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'contado', l: 'Contado' }, { v: 'credito_cero', l: 'Crédito, saldo 0' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
-function Diferencia({ cliente, sistema }) {
-  if (cliente === null || cliente === undefined) return null;
-  const dif = Math.round((Number(cliente) - Number(sistema || 0)) * 100) / 100;
+// (paso 16) lo que el cliente dice que debe: dio un saldo = ese monto; contado o crédito en 0 = $0; no sabe / no se preguntó = sin dato
+export function saldoCliente(resp, monto) {
+  if (resp === 'dio_saldo') return monto === null || monto === undefined || monto === '' ? null : Number(monto);
+  if (resp === 'contado' || resp === 'credito_cero') return 0;
+  return null;
+}
+export function difSaldo(resp, monto, sistema) {
+  const c = saldoCliente(resp, monto);
+  if (c === null || sistema === null || sistema === undefined) return null;
+  return Math.round((c - Number(sistema)) * 100) / 100;
+}
+export const MOTIVO_SALDO = [{ v: 'no_se_acordaba', l: 'No se acordaba' }, { v: 'pago_no_aplicado', l: 'Pago no aplicado' },
+  { v: 'posible_robo', l: 'Posible robo o desvío' }, { v: 'otro', l: 'Otro' }];
+const MOTIVO_DETALLE = ['posible_robo', 'otro'];
+export const etiquetaMotivo = (m) => (MOTIVO_SALDO.find((x) => x.v === m) || {}).l || m || '';
+function Diferencia({ dif }) {
+  if (dif === null || dif === undefined) return null;
   if (Math.abs(dif) < 0.01) return html`<${Chip} tono="teal">Cuadra con el sistema<//>`;
   return html`<${Chip} tono="red">${dif > 0 ? 'Cliente dice ' + dinero(dif) + ' más' : 'Cliente dice ' + dinero(-dif) + ' menos'}<//>`;
 }
 function SaldoConf({ saldo, setSaldo, saldoRef }) {
+  const dif = difSaldo(saldo.resp, saldo.monto, saldoRef);
+  const hayDif = dif !== null && Math.abs(dif) >= 0.01;
+  const pideDet = MOTIVO_DETALLE.includes(saldo.motivo);
   return html`<div class="saldo-conf">
     <div class="saldo-sis"><div class="k">Saldo en sistema</div><div class="v mono">${dinero(saldoRef)}</div></div>
     <div>
@@ -437,20 +462,35 @@ function SaldoConf({ saldo, setSaldo, saldoRef }) {
     ${saldo.resp === 'dio_saldo' && html`<div>
       <label class="lbl">Saldo según el cliente ($) <span class="req">*</span></label>
       <${NumIn} cls=${'in mono' + (saldo.monto === null ? ' bad' : '')} valor=${saldo.monto ?? ''} onNum=${(n) => setSaldo((s) => ({ ...s, monto: n }))} />
-      <div style="margin-top:6px"><${Diferencia} cliente=${saldo.monto} sistema=${saldoRef} /></div>
+    </div>`}
+    ${dif !== null && html`<div><${Diferencia} dif=${dif} /></div>`}
+    ${hayDif && html`<div class="saldo-motivo">
+      <label class="lbl">¿Por qué no cuadra? <span class="req">*</span></label>
+      <${Seg} opciones=${MOTIVO_SALDO} valor=${saldo.motivo} mal=${!saldo.motivo} onChange=${(v) => setSaldo((s) => ({ ...s, motivo: v }))} />
+      ${saldo.motivo && html`<div style="margin-top:8px">
+        <label class="lbl">Detalle en una línea ${pideDet ? html`<span class="req">*</span>` : html`<span class="muted">(opcional)</span>`}</label>
+        <input class=${'in' + (pideDet && !saldo.detalle.trim() ? ' bad' : '')} maxlength="200" value=${saldo.detalle}
+          placeholder=${saldo.motivo === 'posible_robo' ? 'Ej.: dice que le pagó $150 al vendedor el lunes' : ''}
+          onInput=${(e) => setSaldo((s) => ({ ...s, detalle: e.target.value }))} />
+        ${saldo.motivo === 'posible_robo' && html`<div class="hint">Al cerrar, le llega un aviso inmediato a la supervisora y a gerencia.</div>`}
+      </div>`}
     </div>`}
   </div>`;
 }
+/* (paso 16) siempre los dos datos: sistema al llamar y lo que dijo el cliente, más la diferencia y su motivo */
 export function textoSaldo(h) {
-  if (h.saldo_respuesta === 'dio_saldo') return html`Saldo según cliente <b class="mono">${dinero(h.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(h.saldo_al_llamar)}</span> <${Diferencia} cliente=${h.saldo_segun_cliente} sistema=${h.saldo_al_llamar} />`;
-  if (h.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
-  if (h.saldo_respuesta === 'credito_cero') return 'Cliente de crédito con saldo 0';
-  if (h.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
-  if (h.saldo_respuesta === 'no_pregunto') return 'No se preguntó el saldo';
-  return '';
+  const r = h.saldo_respuesta;
+  if (!r) return '';
+  const sis = h.saldo_al_llamar === null || h.saldo_al_llamar === undefined ? null : Number(h.saldo_al_llamar);
+  const cli = saldoCliente(r, h.saldo_segun_cliente);
+  const dif = difSaldo(r, h.saldo_segun_cliente, sis);
+  const que = { dio_saldo: 'dio saldo', contado: 'contado', credito_cero: 'crédito, saldo 0', no_sabe: 'no supo su saldo', no_pregunto: 'no se preguntó' }[r] || r;
+  return html`<span class="saldo-txt">Sistema <span class="mono">${sis === null ? '—' : dinero(sis)}</span> · Cliente <b class="mono">${cli === null ? '—' : dinero(cli)}</b> <span class="muted">(${que})</span>
+    ${dif !== null && html` <${Diferencia} dif=${dif} />`}
+    ${h.saldo_motivo && html`<span class="saldo-mot"> Motivo: <b>${etiquetaMotivo(h.saldo_motivo)}</b>${h.saldo_motivo_detalle ? ' · ' + h.saldo_motivo_detalle : ''}</span>`}</span>`;
 }
 /* Historial: lo único que se ve de llamadas anteriores es el resumen de la supervisora */
-function Historial({ cliente, actual, saldoHoy }) {
+export function Historial({ cliente, actual, saldoHoy }) {
   const c = useCarga(() => rpc('historial_cliente', { p_cliente: cliente, p_limite: 15 }), [cliente]);
   return html`<section class="card hist-card">
     <header><div><div class="eyebrow">HISTORIAL DEL CLIENTE</div><h3>Llamadas anteriores</h3></div></header>

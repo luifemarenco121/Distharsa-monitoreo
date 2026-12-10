@@ -419,6 +419,9 @@ tr.muted td{color:var(--muted)}
 .wrap:has(.llamada-cols){max-width:1480px}
 .llamada-cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
 .llamada-hist{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto;border-radius:10px}
+.verif-cols{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}
+.verif-hist{position:sticky;top:0;max-height:calc(100vh - 140px);overflow:auto;border-radius:10px}
+@media (max-width:1100px){.verif-cols{grid-template-columns:1fr}.verif-hist{position:static;max-height:none}}
 .hist-card{margin-bottom:0}
 .hist-lista{display:flex;flex-direction:column}
 .hist-item{padding:12px 16px;border-bottom:1px solid var(--line)}
@@ -487,3 +490,9 @@ tr.rechazado td:last-child{opacity:1}
 .prov-asig{display:flex;gap:10px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
 .prov-asig > :first-child{flex:1}
 .pend-crear{display:flex;flex-direction:column;gap:6px}
+
+/* (paso 16) diferencia de saldo: motivo obligatorio y lista para la supervisora */
+.saldo-motivo { border-left: 3px solid var(--red); padding: 8px 0 4px 12px; }
+.saldo-mot { display: block; margin-top: 4px; font-size: 13px; }
+.txt-red { color: var(--red); font-weight: 600; }
+.fila-robo td { background: var(--red-soft); }

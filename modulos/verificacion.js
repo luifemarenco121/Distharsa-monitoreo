@@ -6,36 +6,81 @@
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Modal, ModalTexto, Estado, useCarga, accion,
   dinero, num, hora, fecha, fechaHora, duracion, etiquetaFrec
-, Combo, toast, ModalEliminar, esSupervision, useEffect } from '../ui.js';
+, Combo, toast, ModalEliminar, esSupervision, useEffect, Tabs } from '../ui.js';
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
+import { Historial, textoSaldo, difSaldo, saldoCliente, MOTIVO_SALDO, etiquetaMotivo } from './llamadas.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
-const difSaldo = (l) => Math.round((Number(l.saldo_segun_cliente) - Number(l.saldo_al_llamar || 0)) * 100) / 100;
+// (paso 16) diferencia = lo que dice el cliente (contado o crédito en 0 = $0) menos el sistema al llamar
 function chipSaldo(l) {
-  if (l.saldo_respuesta === 'dio_saldo') {
-    const d = difSaldo(l);
-    return Math.abs(d) < 0.01 ? html`<${Chip} tono="teal">cuadra<//>` : html`<${Chip} tono="red">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}<//>`;
+  const d = difSaldo(l.saldo_respuesta, l.saldo_segun_cliente, l.saldo_al_llamar);
+  if (d !== null) {
+    const base = Math.abs(d) < 0.01 ? html`<${Chip} tono="teal">cuadra<//>` : html`<${Chip} tono="red">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}<//>`;
+    return html`${base}${l.saldo_motivo ? html`<div class=${'sub' + (l.saldo_motivo === 'posible_robo' ? ' txt-red' : '')}>${etiquetaMotivo(l.saldo_motivo)}</div>` : ''}`;
   }
-  if (l.saldo_respuesta === 'contado') return html`<span class="small muted">contado</span>`;
-  if (l.saldo_respuesta === 'credito_cero') return html`<span class="small muted">crédito, saldo 0</span>`;
   if (l.saldo_respuesta === 'no_sabe') return html`<span class="small muted">no sabe</span>`;
   if (l.saldo_respuesta === 'no_pregunto') return html`<span class="small muted">no se preguntó</span>`;
   return html`<span class="small muted">—</span>`;
 }
-function textoSaldo(l) {
-  if (l.saldo_respuesta === 'dio_saldo') {
-    const d = difSaldo(l);
-    return html`Cliente dice <b class="mono">${dinero(l.saldo_segun_cliente)}</b> · sistema <span class="mono">${dinero(l.saldo_al_llamar)}</span>
-      ${Math.abs(d) < 0.01 ? html` <${Chip} tono="teal">cuadra<//>` : html` <${Chip} tono="red">diferencia ${dinero(Math.abs(d))} ${d > 0 ? 'de más' : 'de menos'}<//>`}`;
-  }
-  if (l.saldo_respuesta === 'contado') return 'Cliente de contado (sin saldo)';
-  if (l.saldo_respuesta === 'credito_cero') return 'Cliente de crédito con saldo 0';
-  if (l.saldo_respuesta === 'no_sabe') return 'El cliente no supo su saldo';
-  if (l.saldo_respuesta === 'no_pregunto') return 'No se preguntó';
-  return '—';
-}
 
 export default function Verificacion({ ctx }) {
+  const tab = ctx.params.tab === 'saldos' ? 'saldos' : 'llamadas';
+  return html`<${Pagina} titulo="Verificación de llamadas" texto="Confirme o devuelva con motivo. Las llamadas cortas se marcan, no se bloquean.">
+    <${Tabs} valor=${tab} onChange=${(t) => ctx.navegar('verificacion', t === 'saldos' ? { tab: t } : {})} opciones=${[{ id: 'llamadas', label: 'Llamadas' }, { id: 'saldos', label: 'Diferencias de saldo' }]} />
+    ${tab === 'saldos' ? html`<${Saldos} ctx=${ctx} />` : html`<${Llamadas} ctx=${ctx} />`}
+  <//>`;
+}
+
+/* (paso 16) lista de llamadas cerradas cuyo saldo no cuadra con el sistema, por ruta */
+const restarDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+function Saldos({ ctx }) {
+  const [f, setF] = useState({ desde: restarDias(hoyISO(), 30), hasta: hoyISO(), ruta: '', motivo: '' });
+  const [ver, setVer] = useState(null);
+  const minimo = useCarga(() => parametro('duracion_minima_seg', 45), []);
+  const datos = useCarga(() => q(sb.from('v_saldo_diferencias').select('*').gte('fecha', f.desde).lte('fecha', f.hasta)
+    .order('fecha', { ascending: false }).order('inicio', { ascending: false }).limit(2000)), [f.desde, f.hasta]);
+  async function abrir(id) {
+    const r = await accion(() => q(sb.from('v_llamadas').select('*').eq('id', id)));
+    if (r && r.length) setVer(r[0]);
+  }
+  return html`<div class="filters">
+      <${Campo} label="Desde"><input class="in" type="date" value=${f.desde} onChange=${(e) => setF({ ...f, desde: e.target.value })} /><//>
+      <${Campo} label="Hasta"><input class="in" type="date" value=${f.hasta} onChange=${(e) => setF({ ...f, hasta: e.target.value })} /><//>
+    </div>
+    <${Estado} c=${datos}>${(l) => {
+      const rutas = [...new Set(l.map((x) => x.ruta || ''))].sort();
+      const lista = l.filter((x) => (!f.ruta || (x.ruta || '') === f.ruta) && (!f.motivo || x.saldo_motivo === f.motivo));
+      const porRuta = {};
+      lista.forEach((x) => { const k = x.ruta || '—'; porRuta[k] = porRuta[k] || { n: 0, robo: 0, suma: 0 }; porRuta[k].n++; porRuta[k].suma += Math.abs(Number(x.saldo_diferencia)); if (x.saldo_motivo === 'posible_robo') porRuta[k].robo++; });
+      return html`
+        <div class="filters">
+          <${Campo} label="Ruta"><${Combo} valor=${f.ruta} label="Ruta" opciones=${[{ v: '', t: 'Todas' }].concat(rutas.map((r) => ({ v: r, t: r || '(sin ruta)' })))} onChange=${(v) => setF({ ...f, ruta: v })} /><//>
+          <${Campo} label="Motivo"><${Combo} valor=${f.motivo} label="Motivo" opciones=${[{ v: '', t: 'Todos' }].concat(MOTIVO_SALDO.map((m) => ({ v: m.v, t: m.l })))} onChange=${(v) => setF({ ...f, motivo: v })} /><//>
+        </div>
+        ${!!lista.length && html`<${Card} eyebrow="POR RUTA" titulo="Resumen">
+          <div class="scroll"><table><thead><tr><th>Ruta</th><th>Llamadas con diferencia</th><th>Posible robo o desvío</th><th>Suma de diferencias</th></tr></thead>
+          <tbody>${Object.keys(porRuta).sort().map((k) => html`<tr><td class="mono">${k}</td><td class="mono">${porRuta[k].n}</td>
+            <td class="mono" style=${porRuta[k].robo ? 'color:var(--red);font-weight:700' : ''}>${porRuta[k].robo}</td><td class="mono">${dinero(porRuta[k].suma)}</td></tr>`)}</tbody></table></div>
+        <//>`}
+        <${Card} titulo=${lista.length + ' diferencia(s) de saldo'} flush>
+          ${!lista.length ? html`<${Vacio} titulo="Sin diferencias de saldo con esos filtros" />` : html`<div class="scroll"><table class="tabla-saldos">
+            <thead><tr><th>Fecha</th><th>Ruta</th><th>Cliente</th><th>Monitora</th><th>Sistema</th><th>Cliente dice</th><th>Diferencia</th><th>Motivo</th><th></th></tr></thead>
+            <tbody>${lista.map((x) => {
+              const d = Number(x.saldo_diferencia);
+              return html`<tr class=${x.saldo_motivo === 'posible_robo' ? 'fila-robo' : ''}>
+                <td class="mono">${fecha(x.fecha)}</td><td class="mono">${x.ruta || '—'}</td>
+                <td>${x.cliente_nombre}<div class="sub">${x.cliente}</div></td><td>${x.monitora_nombre}</td>
+                <td class="mono">${dinero(x.saldo_al_llamar)}</td><td class="mono">${dinero(x.saldo_cliente)}</td>
+                <td class="mono" style="color:var(--red);font-weight:700">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}</td>
+                <td>${x.saldo_motivo ? etiquetaMotivo(x.saldo_motivo) : html`<span class="muted">sin motivo</span>`}${x.saldo_motivo_detalle ? html`<div class="sub">${x.saldo_motivo_detalle}</div>` : ''}</td>
+                <td><${Btn} sm variant="ghost" onClick=${() => abrir(x.id)}>Ver<//></td></tr>`;
+            })}</tbody></table></div>`}
+        <//>`;
+    }}<//>
+    ${ver && html`<${Detalle} l=${ver} ctx=${ctx} minimo=${Number(minimo.datos || 45)} onClose=${() => setVer(null)} onListo=${() => { setVer(null); datos.recargar(); }} />`}`;
+}
+
+function Llamadas({ ctx }) {
   const [dia, setDia] = useState(hoyISO());
   const [f, setF] = useState({ monitora: '', revision: 'pendiente', cortas: false, fuera: false });
   const [ver, setVer] = useState(null);
@@ -57,8 +102,7 @@ export default function Verificacion({ ctx }) {
     return () => clearInterval(t);
   }, [ver, dia]);
 
-  return html`<${Pagina} titulo="Verificación de llamadas" texto="Confirme o devuelva con motivo. Las llamadas cortas se marcan, no se bloquean.">
-    <div class="filters">
+  return html`<div class="filters">
       <${Campo} label="Día"><input class="in" type="date" value=${dia} onChange=${(e) => setDia(e.target.value)} /><//>
     </div>
     <${Estado} c=${base}>${(b) => html`<${Estado} c=${datos}>${(d) => {
@@ -96,8 +140,7 @@ export default function Verificacion({ ctx }) {
             })}</tbody></table></div>`}
         <//>
         ${ver && html`<${Detalle} l=${ver} ctx=${ctx} minimo=${b.minimo} onClose=${() => setVer(null)} onListo=${() => { setVer(null); datos.recargar(); }} />`}`;
-    }}<//>`}<//>
-  <//>`;
+    }}<//>`}<//>`;
 }
 
 function Detalle({ l, ctx, minimo, onClose, onListo }) {
@@ -129,10 +172,10 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
   function textoParaCopiar() {
     const lin = [`Cliente: ${l.cliente} · ${l.cliente_nombre}`, `Llamada del ${fechaHora(l.inicio)} · monitora ${l.monitora_nombre}`,
       `Atendió: ${l.quien_atendio || '—'}${l.tercero_nombre ? ' (' + l.tercero_nombre + ')' : ''}`];
-    if (l.saldo_respuesta === 'dio_saldo') lin.push(`Saldo: el cliente dice ${dinero(l.saldo_segun_cliente)}; sistema ${dinero(l.saldo_al_llamar)}`);
-    else if (l.saldo_respuesta === 'no_sabe') lin.push('Saldo: el cliente no lo supo');
-    else if (l.saldo_respuesta === 'contado') lin.push('Saldo: cliente de contado');
-    else if (l.saldo_respuesta === 'credito_cero') lin.push('Saldo: cliente de crédito con saldo 0');
+    const sc = saldoCliente(l.saldo_respuesta, l.saldo_segun_cliente);
+    if (sc !== null) lin.push(`Saldo: sistema ${dinero(l.saldo_al_llamar)}; el cliente dice ${dinero(sc)}${l.saldo_respuesta === 'contado' ? ' (contado)' : l.saldo_respuesta === 'credito_cero' ? ' (crédito, saldo 0)' : ''}`
+      + (l.saldo_motivo ? `; motivo de la diferencia: ${etiquetaMotivo(l.saldo_motivo)}${l.saldo_motivo_detalle ? ' (' + l.saldo_motivo_detalle + ')' : ''}` : ''));
+    else if (l.saldo_respuesta === 'no_sabe') lin.push(`Saldo: el cliente no lo supo (sistema ${dinero(l.saldo_al_llamar)})`);
     if (l.no_nos_compra) lin.push('Nos compra: nada');
     else if (nuestras.length) lin.push('Nos compra: ' + nuestras.map((c) => `${c.producto} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
     if (competencia.length) lin.push('Competencia: ' + competencia.map((c) => `${c.proveedor || c.proveedor_otro || '?'} ${c.marca_competencia || c.producto || c.marca_otra || ''} ${num(c.cantidad)} ${etiquetaFrec(c.frecuencia) || ''}`.trim()).join('; '));
@@ -152,7 +195,8 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     const r = await accion(() => q(sb.from('llamadas').update({ resumen_supervisora: resumen.trim() }).eq('id', l.id).select('id')), 'Resumen actualizado');
     if (r.length) onListo();
   }
-  return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${l.cliente_nombre} onClose=${onClose} ancho="980">
+  return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${l.cliente_nombre} onClose=${onClose} ancho="1320">
+    <div class="verif-cols"><div class="verif-main">
     <div class="dl">
       <div><div class="k">Duración</div><div class="v mono" style=${l.duracion_seg < minimo ? 'color:var(--amber)' : ''}>${duracion(l.duracion_seg)}${l.duracion_seg < minimo ? ' (corta)' : ''}</div></div>
       <div><div class="k">Atendió</div><div class="v">${l.quien_atendio || '—'}${l.tercero_nombre ? ' · ' + l.tercero_nombre : ''}</div></div>
@@ -209,5 +253,7 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
       onCancelar=${() => setEliminar(false)} onListo=${() => { setEliminar(false); onListo(); }} />`}
     ${devolver && html`<${ModalTexto} titulo="Devolver llamada" etiqueta="¿Qué debe corregir la monitora?" boton="Devolver" variante="danger"
       onCancelar=${() => setDevolver(false)} onAceptar=${(t) => revisar('devuelta', t)} />`}
+    </div>
+    <aside class="verif-hist"><${Historial} cliente=${l.cliente} actual=${l.id} /></aside></div>
   <//>`;
 }
