@@ -117,11 +117,28 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Cargar datos → "Clientes, ventas y artículos": HIST.DBF + HISTOLD.DBF guardan la última compra de cada cliente (precio con IVA: factura con "-" ya trae IVA, sin guion × 1.13) y prellenan "Lo que nos compra" en cada llamada nueva. INV08.DBF agrega al catálogo los artículos que falten.
 - Pruebas: 164 SQL OK; navegador t_negocio, t_manual, t_resto, t_admin, t_prohibido, t_dbf, t_paso8 OK.
 
+## Paso 9 (2026-12-10): consumo de 4 semanas y los 4 archivos
+
+- SQL: pegar `17_parche_consumo_cargas.sql` (requiere 16; se puede pegar más de una vez). Quita ultima_compra y cargar_ultimas_compras (sin uso).
+- "Lo que nos compra" se prellena con el CONSUMO de 4 semanas: si el cliente compró en las 4 semanas que terminan en la fecha más reciente cargada, se suma ese período; si no, las 4 semanas que terminan en su última factura. Cantidad = suma; precio con IVA = el de su última factura de ese producto; "cada cuánto" arranca en Mensual. Siempre muestra fecha y factura de la última compra.
+- HIST/HISTOLD: se guardan las líneas (4 semanas por cliente) en ventas_hist; subir un archivo reemplaza todo lo guardado en el rango de fechas que cubre. Gloria sube HIST todos los días.
+- Cargar datos → "Archivos del sistema (DBF)": 4 cuadros (CLIENTE, HIST, HISTOLD, INV08) con fecha y hora de la última subida, quién, resumen, "Volver a subir" y subidas anteriores. Rechaza HIST en el cuadro de HISTOLD y al revés.
+- Pruebas: 169 SQL OK; navegador t_paso8, t_dbf y demás OK.
+
+## Paso 10 (2026-12-10): Administración en una pestaña y proveedor primero
+
+- SQL: pegar `18_parche_admin_proveedores.sql` (requiere 17; se puede pegar más de una vez).
+- Menú "Administración" (reemplaza Bajas de clientes, Empleados y Catálogos) con selector arriba: Clientes (bajas y reactivar), Productos (nuestro catálogo, equivalencias, familias), Proveedores (crear proveedor, asignarle artículos, crear artículos de la competencia), Empleados y Artículos nuevos. Los enlaces viejos (#/bajas, #/empleados, #/catalogos) abren la sección que corresponde.
+- Llamada → competencia: primero el proveedor; "Qué le compra" muestra solo los artículos asignados a ese proveedor, más "Otro (no está en la lista)". Con proveedor "Otro" salen todos los artículos registrados.
+- Lo escrito en "Otro" (artículo o proveedor) queda en Administración → Artículos nuevos y le llega aviso en la campana a quien administra los catálogos. Al agregarlo (nuevo o uno que ya existe) la llamada queda con el código y el artículo queda asignado al proveedor.
+- Arranque: cada marca de la competencia queda asignada a su fabricante, y lo que ya se registró en llamadas, a su proveedor.
+- Pruebas: 186 SQL OK; navegador t_paso10, t_admin, t_manual, t_resto, t_negocio, t_prohibido, t_paso8, t_dbf OK.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
 
-1. **Gloria · Cargar datos (5 min).** Pestaña "Clientes (CLIENTE.DBF)": subir CLIENTE.DBF → revisar la vista previa (3,676 filas: PN 2,754 · TD 572 · SD 350; CARTERA, PRECIO y ROTACION en "Se ignoran") → Cargar. Anotar cuántos segundos tarda. Subirlo otra vez: debe decir 0 nuevos y 3,676 sin cambio. Pestaña "Precios": subir `3_precios_referencia.xlsx` → Cargar precios.
+1. **Gloria · Cargar datos (5 min).** Pestaña "Archivos del sistema (DBF)": cuadro CLIENTE.DBF → "Subir" → revisar la vista previa (3,676 filas: PN 2,754 · TD 572 · SD 350; CARTERA, PRECIO y ROTACION en "Se ignoran") → Cargar. Anotar cuántos segundos tarda. Subirlo otra vez: debe decir 0 nuevos y 3,676 sin cambio. Pestaña "Precios": subir `3_precios_referencia.xlsx` → Cargar precios.
 2. **Gerencia · Usuarios y módulos (3 min).** Pestaña "Cartera (rutas)": usar los códigos de VENDEDOR del DBF, p. ej. Jennifer → 100, Nuria → 097. Revisar la matriz: Gerencia no puede quitarse "Usuarios y módulos".
 3. **Jennifer · Llamada (5 min).** Llamadas → buscar un cliente de la ruta 100 → Iniciar llamada → "Cliente" → nota: `3 qq ss a molsa a 29.50, famosa 2 qq; ab $50 c/15d` → bloques Atención y Cobro → revisar lo ámbar → marcar "Solicitud de precio" y "Solicitud de crédito" → Autorizar y cerrar. Completar la solicitud de precio (forma de pago, precio solicitado) y luego la de crédito: saldo actual y compras de las últimas 4 semanas (probar saldo 0: debe decir "sin saldo"; luego 1000 y 1100: rotación 1.1), fecha de salida, monto 1500, justificación.
 4. **Gloria · Autorizar precios (3 min).** Aprobar un producto con precio, rechazar otro con motivo. Comprobar que no puede tocar nada que ella haya pedido.
@@ -131,6 +148,6 @@ Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new
 8. **Nuria · Baja (2 min).** Llamada a un cliente de la ruta 097 → marcar "Baja de cliente" con motivo → cerrar. **Gloria** → Bajas → Aprobar; pestaña Reactivar → reactivarlo con motivo.
 9. **Karina · Personal (2 min).** Reporte de personal → Llegada tarde (exige hora) → registrar: sale el N° 1. **Gloria** → Reporte de personal → "Reportes de las monitoras" → Rechazar con motivo. **Karina**: la campana muestra el rechazo.
 10. **Gloria · Exportar (1 min).** Rango de hoy → Descargar Excel: 6 hojas.
-11. **Gloria · Catálogos (1 min).** Agregar una marca de prueba, darle su equivalencia y desactivarla.
+11. **Gloria · Administración (2 min).** Proveedores → crear uno, asignarle un artículo y crear un artículo de la competencia. **Jennifer**: en una llamada, competencia → ese proveedor → solo salen sus artículos; elegir "Otro" y escribir uno. **Gloria** → Artículos nuevos → agregarlo.
 
 Si algo falla: anotar usuario, paso y el texto rojo del aviso, y pasármelo tal cual.

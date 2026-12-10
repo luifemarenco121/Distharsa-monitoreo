@@ -55,7 +55,7 @@ function mapear(columnas, campos) {
 export default function Cargas({ ctx }) {
   const puedeClientes = ctx.tiene('carga_clientes') && ['supervisora', 'gerencia'].includes(ctx.yo.rol);
   const opciones = [
-    puedeClientes && { id: 'clientes', label: 'Clientes, ventas y artículos (DBF)' },
+    puedeClientes && { id: 'clientes', label: 'Archivos del sistema (DBF)' },
     ctx.tiene('aut_precio') && { id: 'precios', label: 'Precios de referencia' },
     { id: 'historial', label: 'Historial de cargas' }
   ].filter(Boolean);
@@ -63,7 +63,7 @@ export default function Cargas({ ctx }) {
   return html`<${Pagina} titulo="Cargar datos" texto="El dato del día reemplaza al anterior. Ningún cliente se borra: el que no viene en el archivo queda como estaba, con sus llamadas y solicitudes.">
     ${ctx.tiene('carga_clientes') && !puedeClientes && html`<${Banner} tipo="warn">La tabla de clientes solo la cargan Supervisora o Gerencia.<//>`}
     <${Tabs} valor=${tab} onChange=${setTab} opciones=${opciones} />
-    ${tab === 'clientes' && html`<${CargaClientes} /><${CargaVentas} /><${CargaArticulos} />`}
+    ${tab === 'clientes' && html`<${CuadrosDBF} />`}
     ${tab === 'precios' && html`<${CargaPrecios} />`}
     ${tab === 'historial' && html`<${Historial} />`}
   <//>`;
@@ -77,55 +77,6 @@ function Archivo({ onArchivo, texto, cols }) {
       onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) onArchivo(f); }} /></label>
     ${cols && html`<div class="cols">${cols}</div>`}
   </div>`;
-}
-
-function CargaClientes() {
-  const [prev, setPrev] = useState(null);
-  const [res, setRes] = useState(null);
-  const [ocupado, setOcupado] = useState(false);
-  async function leer(f) {
-    setRes(null);
-    try {
-      const esDBF = /\.dbf$/i.test(f.name);
-      const lectura = esDBF ? await leerDBF(f) : { filas: await leerExcel(f), borrados: 0 };
-      const filas = lectura.filas;
-      if (!filas.length) throw new Error('El archivo no tiene filas.');
-      const columnas = Object.keys(filas[0]);
-      const { mapa, ignoradas } = mapear(columnas.filter((c) => !IGNORAR.has(norm(c))), CAMPOS);
-      if (!mapa.codigo) throw new Error('No encontré la columna de código (CODCLT).');
-      if (!mapa.categoria) throw new Error('No encontré la columna de categoría (TIPOCLT).');
-      const datos = filas.map((r) => {
-        const o = {};
-        Object.entries(mapa).forEach(([k, col]) => { o[k] = valor(r[col]); });
-        return o;
-      });
-      const porCat = {};
-      datos.forEach((d) => { const c = String(d.categoria || '(vacía)').toUpperCase(); porCat[c] = (porCat[c] || 0) + 1; });
-      setPrev({ nombre: f.name, datos, mapa, borrados: lectura.borrados, porCat,
-        ignoradas: ignoradas.concat(columnas.filter((c) => IGNORAR.has(norm(c)))) });
-    } catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
-  }
-  async function cargar() {
-    setOcupado(true);
-    try { setRes(await accion(() => rpc('cargar_clientes', { p_archivo: prev.nombre, p_filas: prev.datos }), 'Carga terminada')); setPrev(null); }
-    catch (e) { /* aviso ya mostrado */ }
-    setOcupado(false);
-  }
-  return html`
-    ${res && html`<${Resumen} r=${res} />`}
-    <${Card} titulo="Padrón de clientes">
-      ${!prev ? html`<${Archivo} onArchivo=${leer} texto="Suba CLIENTE.DBF del día" cols="CODCLT · NOMBRE · TIPOCLT · VENDEDOR (ruta) · TELEF1/2 · SALFN · LIMCRED · PLAZO · F_ULT_COMP · F_ULT_PAGO · PROMEDIO · QMES · QMAX — se ignoran CARTERA, PRECIO y ROTACION" />` : html`
-        <div class="dl">
-          <div><div class="k">Archivo</div><div class="v">${prev.nombre}</div></div>
-          <div><div class="k">Filas</div><div class="v mono">${prev.datos.length}${prev.borrados ? ' (+' + prev.borrados + ' borradas en el DBF, no se cargan)' : ''}</div></div>
-          <div><div class="k">Por categoría</div><div class="v small mono">${Object.entries(prev.porCat).map(([c, n]) => c + ': ' + n).join(' · ')}</div></div>
-          <div><div class="k">Columnas reconocidas</div><div class="v small">${Object.entries(prev.mapa).map(([k, c]) => c + '→' + k).join(', ')}</div></div>
-          <div><div class="k">Se ignoran</div><div class="v small">${prev.ignoradas.join(', ') || '—'}</div></div>
-        </div>
-        <div class="hint">Solo entran PN, TD y SD; el resto se omite y se reporta. Un cliente que no viene no se toca. La carga tarda unos segundos.</div>
-        <div class="row" style="margin-top:14px"><${Btn} onClick=${cargar} disabled=${ocupado}>${ocupado ? 'Cargando…' : 'Cargar ' + prev.datos.length + ' filas'}<//>
-          <${Btn} variant="ghost" onClick=${() => setPrev(null)}>Cancelar<//></div>`}
-    <//>`;
 }
 
 function Resumen({ r }) {
@@ -183,111 +134,156 @@ function CargaPrecios() {
 }
 
 function Historial() {
-  const c = useCarga(() => q(sb.from('cargas').select('*').order('cargado_en', { ascending: false }).limit(100)), []);
+  const c = useCarga(() => q(sb.from('v_cargas').select('*').order('cargado_en', { ascending: false }).limit(100)), []);
   return html`<${Card} titulo="Últimas cargas" flush><${Estado} c=${c}>${(l) => !l.length ? html`<${Vacio} />` : html`<div class="scroll"><table>
-    <thead><tr><th>#</th><th>Cuándo</th><th>Tipo</th><th>Archivo</th><th class="num">Filas</th><th class="num">Nuevos</th><th class="num">Actualizados</th><th class="num">Sin cambio</th><th class="num">Omitidos</th></tr></thead>
-    <tbody>${l.map((x) => html`<tr><td class="mono">${x.id}</td><td>${fechaHora(x.cargado_en)}</td><td><${Chip}>${x.tipo}<//></td><td>${x.archivo}</td>
+    <thead><tr><th>#</th><th>Cuándo</th><th>Quién</th><th>Tipo</th><th>Archivo</th><th class="num">Filas</th><th class="num">Nuevos</th><th class="num">Actualizados</th><th class="num">Sin cambio</th><th class="num">Omitidos</th></tr></thead>
+    <tbody>${l.map((x) => html`<tr><td class="mono">${x.id}</td><td>${fechaHora(x.cargado_en)}</td><td>${x.cargado_por_nombre || '—'}</td><td><${Chip}>${x.tipo}<//></td><td>${x.archivo}</td>
       <td class="num">${num(x.filas_total, 0)}</td><td class="num">${num(x.nuevos, 0)}</td><td class="num">${num(x.actualizados, 0)}</td><td class="num">${num(x.sin_cambio, 0)}</td><td class="num">${num(x.omitidos, 0)}</td></tr>`)}</tbody></table></div>`}<//><//>`;
 }
 
-// ---------------------------------------------------------------- (paso 8) HIST.DBF y HISTOLD.DBF
-/* HIST = ventas del mes, HISTOLD = meses anteriores. De cada cliente se toma su
-   ÚLTIMA compra (todas las líneas de su fecha más reciente) y se suma por producto.
-   Factura con "-" adelante = precio ya con IVA; sin guion = precio sin IVA → × 1.13.
-   Al servidor solo viaja una fila por cliente. */
-const IVA = 1.13;
-export function ultimasCompras(filas) {
-  const porCli = new Map();
-  for (const r of filas) {
-    if ((r.ELIMINADO || '').trim()) continue;
-    const cli = (r.CODCLT || '').trim(), f = r.FECHA, art = (r.CDART || '').trim(), cant = Number(r.CANTIDAD), costo = Number(r.COSTO);
-    if (!cli || !f || !art || !(cant > 0) || !(costo >= 0)) continue;
-    const fac = (r.FACTURA || '').trim();
-    const precio = fac.startsWith('-') ? costo : costo * IVA;
-    let c = porCli.get(cli);
-    if (!c || f > c.fecha) { c = { fecha: f, lineas: [] }; porCli.set(cli, c); }
-    if (f === c.fecha) c.lineas.push({ art, cant, precio, fac });
-  }
-  return [...porCli.entries()].map(([cliente, c]) => {
-    const prods = new Map();
-    c.lineas.forEach((l) => { const x = prods.get(l.art) || { cantidad: 0, importe: 0 }; x.cantidad += l.cant; x.importe += l.cant * l.precio; prods.set(l.art, x); });
-    return { cliente, fecha: c.fecha, facturas: [...new Set(c.lineas.map((l) => l.fac))],
-      productos: [...prods.entries()].map(([producto, x]) => ({ producto, cantidad: x.cantidad, precio: Math.round((x.importe / x.cantidad) * 100) / 100 })) };
-  });
+// ---------------------------------------------------------------- (paso 8b) los 4 archivos del sistema
+/* Cuatro cuadros, uno por DBF. Cada uno dice cuándo y quién lo subió por última
+   vez, con su resumen, y deja volver a subirlo encima cuando se quiera. */
+const CUADROS = [
+  { tipo: 'clientes', archivo: 'CLIENTE.DBF', que: 'Padrón de clientes', cuando: 'Todos los días' },
+  { tipo: 'hist', archivo: 'HIST.DBF', que: 'Ventas del mes', cuando: 'Todos los días' },
+  { tipo: 'histold', archivo: 'HISTOLD.DBF', que: 'Ventas de meses anteriores', cuando: 'Cada vez que cambie el mes' },
+  { tipo: 'articulos', archivo: 'INV08.DBF', que: 'Artículos propios', cuando: 'Cuando haya artículos nuevos' }
+];
+const fechaCorta = (v) => (v ? String(v).slice(0, 10).split('-').reverse().join('/') : '—');
+
+/* Lo que dice cada subida, en una línea */
+function resumenCarga(x) {
+  const d = x.detalle || {};
+  if (x.tipo === 'clientes') return `${num(x.filas_total, 0)} filas: ${num(x.nuevos, 0)} nuevos · ${num(x.actualizados, 0)} actualizados · ${num(x.sin_cambio, 0)} sin cambio · ${num(x.omitidos, 0)} omitidos`;
+  if (x.tipo === 'hist' || x.tipo === 'histold') return `${num(x.filas_total, 0)} líneas, ventas del ${fechaCorta(d.desde)} al ${fechaCorta(d.hasta)} · ${num(d.clientes, 0)} clientes con compra`
+    + (d.sin_cliente ? ` · ${d.sin_cliente} códigos no están en el padrón` : '') + ((d.sin_producto || []).length ? ` · artículos que no están en el catálogo: ${d.sin_producto.join(', ')}` : '');
+  if (x.tipo === 'articulos') return `${num(x.filas_total, 0)} artículos: ${num(x.nuevos, 0)} agregados · ${num(x.sin_cambio, 0)} ya estaban` + (x.omitidos ? ` · ${x.omitidos} sin línea conocida` : '');
+  return x.archivo;
 }
-function CargaVentas() {
+
+/* HIST/HISTOLD → líneas con precio CON IVA. De cada cliente solo viajan las 4
+   semanas que terminan en su última compra dentro del archivo (lo demás no se usa).
+   Factura con "-" adelante = precio ya con IVA; sin guion = × 1.13. */
+const IVA = 1.13;
+const restarDias = (f, n) => { const d = new Date(f + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+export function lineasVentas(filas) {
+  const todas = [];
+  for (const r of filas) {
+    if (String(r.ELIMINADO || '').trim()) continue;
+    const cliente = String(r.CODCLT || '').trim(), fecha = r.FECHA, producto = String(r.CDART || '').trim().toUpperCase();
+    const cantidad = Number(r.CANTIDAD), costo = Number(r.COSTO), factura = String(r.FACTURA || '').trim();
+    if (!cliente || !fecha || !producto || !(cantidad > 0) || !(costo >= 0)) continue;
+    todas.push({ cliente, producto, fecha, factura, cantidad, precio: Math.round((factura.startsWith('-') ? costo : costo * IVA) * 10000) / 10000 });
+  }
+  const fechas = todas.map((l) => l.fecha).sort();
+  const ultima = new Map();
+  todas.forEach((l) => { if (!ultima.has(l.cliente) || l.fecha > ultima.get(l.cliente)) ultima.set(l.cliente, l.fecha); });
+  const lineas = todas.filter((l) => l.fecha >= restarDias(ultima.get(l.cliente), 27));
+  return { lineas, total: todas.length, desde: fechas[0], hasta: fechas[fechas.length - 1], clientes: ultima.size };
+}
+
+/* Lectura de cada archivo → vista previa { tipo, nombre, ... } */
+async function leerArchivo(tipo, f) {
+  const nom = f.name.toUpperCase();
+  if (tipo === 'clientes') {
+    const esDBF = /\.dbf$/i.test(f.name);
+    const lectura = esDBF ? await leerDBF(f) : { filas: await leerExcel(f), borrados: 0 };
+    const filas = lectura.filas;
+    if (!filas.length) throw new Error('El archivo no tiene filas.');
+    const columnas = Object.keys(filas[0]);
+    const { mapa, ignoradas } = mapear(columnas.filter((c) => !IGNORAR.has(norm(c))), CAMPOS);
+    if (!mapa.codigo) throw new Error('No encontré la columna de código (CODCLT). ¿Es CLIENTE.DBF?');
+    if (!mapa.categoria) throw new Error('No encontré la columna de categoría (TIPOCLT). ¿Es CLIENTE.DBF?');
+    const datos = filas.map((r) => { const o = {}; Object.entries(mapa).forEach(([k, col]) => { o[k] = valor(r[col]); }); return o; });
+    const porCat = {};
+    datos.forEach((d) => { const c = String(d.categoria || '(vacía)').toUpperCase(); porCat[c] = (porCat[c] || 0) + 1; });
+    return { tipo, nombre: f.name, datos, mapa, borrados: lectura.borrados, porCat, ignoradas: ignoradas.concat(columnas.filter((c) => IGNORAR.has(norm(c)))) };
+  }
+  if (!/\.dbf$/i.test(f.name)) throw new Error(f.name + ' no es un archivo DBF.');
+  const l = await leerDBF(f);
+  if (tipo === 'articulos') {
+    if (!l.campos.includes('CDART') || !l.campos.includes('DESCRART')) throw new Error('Ese archivo no es INV08.DBF (faltan CDART y DESCRART).');
+    const filas = l.filas.map((r) => ({ codigo: r.CDART, nombre: r.DESCRART, linea: r.CDLIN })).filter((r) => String(r.codigo || '').trim());
+    return { tipo, nombre: f.name, filas };
+  }
+  if (!l.campos.includes('CODCLT') || !l.campos.includes('CDART') || !l.campos.includes('FECHA')) throw new Error(f.name + ': no tiene las columnas de ventas (CODCLT, CDART, FECHA).');
+  if (tipo === 'hist' && nom.includes('OLD')) throw new Error('Ese parece HISTOLD.DBF: súbalo en su cuadro.');
+  if (tipo === 'histold' && !nom.includes('OLD')) throw new Error('Ese parece HIST.DBF: súbalo en su cuadro.');
+  const v = lineasVentas(l.filas);
+  if (!v.total) throw new Error('No encontré ventas en el archivo.');
+  return { tipo, nombre: f.name, ...v };
+}
+
+function CuadrosDBF() {
+  const [n, setN] = useState(0);
   const [prev, setPrev] = useState(null);
   const [res, setRes] = useState(null);
+  const [leyendo, setLeyendo] = useState('');
   const [ocupado, setOcupado] = useState(false);
-  async function leer(files) {
-    setRes(null);
-    try {
-      const lecturas = [];
-      for (const f of files) {
-        if (!/\.dbf$/i.test(f.name)) throw new Error(f.name + ': debe ser HIST.DBF o HISTOLD.DBF');
-        const l = await leerDBF(f);
-        if (!l.campos.includes('CODCLT') || !l.campos.includes('CDART') || !l.campos.includes('FECHA')) throw new Error(f.name + ': no tiene las columnas de ventas (CODCLT, CDART, FECHA).');
-        const fechas = l.filas.map((r) => r.FECHA).filter(Boolean).sort();
-        lecturas.push({ nombre: f.name, filas: l.filas, desde: fechas[0], hasta: fechas[fechas.length - 1] });
-      }
-      const datos = ultimasCompras(lecturas.flatMap((l) => l.filas));
-      if (!datos.length) throw new Error('No encontré ventas en los archivos.');
-      setPrev({ lecturas, datos, nombre: lecturas.map((l) => l.nombre).join(' + ') });
-    } catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
+  const c = useCarga(() => q(sb.from('v_cargas').select('*').in('tipo', CUADROS.map((x) => x.tipo)).order('cargado_en', { ascending: false }).limit(100)), [n]);
+  async function elegir(tipo, f) {
+    setRes(null); setPrev(null); setLeyendo(tipo);
+    try { setPrev(await leerArchivo(tipo, f)); }
+    catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
+    setLeyendo('');
   }
   async function cargar() {
     setOcupado(true);
-    try { setRes(await accion(() => rpc('cargar_ultimas_compras', { p_archivo: prev.nombre, p_filas: prev.datos }), 'Ventas cargadas')); setPrev(null); }
-    catch (e) { /* aviso ya mostrado */ }
-    setOcupado(false);
-  }
-  const ej = prev && prev.datos.slice().sort((a, b) => (a.fecha < b.fecha ? 1 : -1))[0];
-  return html`
-    ${res && html`<${Banner} tipo="ok" onClose=${() => setRes(null)}>Última compra: <b>${res.nuevos}</b> clientes nuevos · <b>${res.actualizados}</b> actualizados ·
-      ${res.mas_viejos} ya tenían una compra más reciente${res.sin_cliente ? html` · <b>${res.sin_cliente}</b> códigos no están en el padrón (no se cargan)` : ''}.<//>`}
-    <${Card} titulo="Ventas: última compra de cada cliente">
-      ${!prev ? html`<div class="drop">
-        <div class="t">Suba HIST.DBF (ventas del mes) y, cuando cambie el mes, también HISTOLD.DBF</div>
-        <p>Puede elegir los dos a la vez. Se leen en su computadora; al servidor solo va la última compra de cada cliente, con precios con IVA (factura con "-" = ya trae IVA; sin guion = × 1.13).</p>
-        <label class="file-btn">Elegir archivos<input type="file" multiple accept=".dbf" style="display:none"
-          onChange=${(e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) leer(f); }} /></label>
-      </div>` : html`
-        <div class="dl">
-          ${prev.lecturas.map((l) => html`<div><div class="k">${l.nombre}</div><div class="v small mono">${num(l.filas.length, 0)} líneas · ${fechaCorta(l.desde)} a ${fechaCorta(l.hasta)}</div></div>`)}
-          <div><div class="k">Clientes con compra</div><div class="v mono">${num(prev.datos.length, 0)}</div></div>
-          ${ej && html`<div><div class="k">Ejemplo: ${ej.cliente} · ${fechaCorta(ej.fecha)}</div><div class="v small mono">${ej.productos.map((x) => x.producto + ' ' + x.cantidad + ' × ' + dinero(x.precio)).join(' · ')}</div></div>`}
-        </div>
-        <div class="hint">Para cada cliente queda su compra más reciente; si ya había una más nueva guardada, no se pisa.</div>
-        <div class="row" style="margin-top:14px"><${Btn} onClick=${cargar} disabled=${ocupado}>${ocupado ? 'Cargando…' : 'Cargar última compra de ' + prev.datos.length + ' clientes'}<//>
-          <${Btn} variant="ghost" onClick=${() => setPrev(null)}>Cancelar<//></div>`}
-    <//>`;
-}
-const fechaCorta = (v) => (v ? v.split('-').reverse().join('/') : '—');
-
-// ---------------------------------------------------------------- (paso 8) INV08.DBF: artículos propios
-/* Agrega al catálogo los artículos de INV08 que falten (CDART, DESCRART, CDLIN = línea).
-   Los que ya están no se tocan: sus nombres los administra la supervisora en Catálogos. */
-function CargaArticulos() {
-  const [res, setRes] = useState(null);
-  const [ocupado, setOcupado] = useState(false);
-  async function leer(f) {
-    setRes(null); setOcupado(true);
     try {
-      const l = await leerDBF(f);
-      if (!l.campos.includes('CDART') || !l.campos.includes('DESCRART')) throw new Error('Ese archivo no es INV08.DBF (faltan CDART y DESCRART).');
-      const filas = l.filas.map((r) => ({ codigo: r.CDART, nombre: r.DESCRART, linea: r.CDLIN })).filter((r) => r.codigo);
-      setRes(await accion(() => rpc('cargar_articulos', { p_archivo: f.name, p_filas: filas }), 'Artículos revisados'));
+      const p = prev;
+      let r;
+      if (p.tipo === 'clientes') r = await accion(() => rpc('cargar_clientes', { p_archivo: p.nombre, p_filas: p.datos }), 'CLIENTE.DBF cargado');
+      else if (p.tipo === 'articulos') r = await accion(() => rpc('cargar_articulos', { p_archivo: p.nombre, p_filas: p.filas }), 'INV08.DBF cargado');
+      else r = await accion(() => rpc('cargar_ventas', { p_tipo: p.tipo.toUpperCase(), p_archivo: p.nombre, p_desde: p.desde, p_hasta: p.hasta, p_lineas: p.total, p_filas: p.lineas }), p.tipo === 'hist' ? 'HIST.DBF cargado' : 'HISTOLD.DBF cargado');
+      setRes({ tipo: p.tipo, r }); setPrev(null); setN((x) => x + 1);
     } catch (e) { /* aviso ya mostrado */ }
     setOcupado(false);
   }
-  return html`<${Card} titulo="Artículos propios (INV08.DBF)">
-    ${res && html`<${Banner} tipo="ok" onClose=${() => setRes(null)}>${res.total} artículos en el archivo: <b>${res.nuevos}</b> agregados al catálogo, ${res.ya_estaban} ya estaban
-      ${res.sin_linea && res.sin_linea.length ? html` · sin línea conocida (no se agregan): ${res.sin_linea.join(', ')}` : ''}.<//>`}
-    <div class="drop">
-      <div class="t">Suba INV08.DBF para que aparezcan todos sus artículos</div>
-      <p>Solo se agregan los que falten; los que ya están no cambian (sus nombres se editan en Catálogos). La línea del sistema define la familia: 001 harina, 002 manteca, 003 jalea, 004 afrecho, 005 azúcar, 006 levadura, 007 aceite, 008 polvo de hornear.</p>
-      <label class="file-btn">${ocupado ? 'Leyendo…' : 'Elegir INV08.DBF'}<input type="file" accept=".dbf" style="display:none" disabled=${ocupado}
-        onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) leer(f); }} /></label>
-    </div>
-  <//>`;
+  const def = prev && CUADROS.find((x) => x.tipo === prev.tipo);
+  return html`
+    <${Estado} c=${c}>${(lista) => html`<div class="cuadros-dbf">
+      ${CUADROS.map((d) => html`<${CuadroDBF} key=${d.tipo} d=${d} subidas=${lista.filter((x) => x.tipo === d.tipo)}
+        leyendo=${leyendo === d.tipo} activo=${prev && prev.tipo === d.tipo} onArchivo=${(f) => elegir(d.tipo, f)} />`)}
+    </div>`}<//>
+    ${res && res.tipo === 'clientes' && html`<${Resumen} r=${res.r} />`}
+    ${res && res.tipo !== 'clientes' && html`<${Banner} tipo="ok" onClose=${() => setRes(null)}>${resumenCarga({ tipo: res.tipo, detalle: res.r, filas_total: res.r.lineas_archivo ?? res.r.total, nuevos: res.r.nuevos, sin_cambio: res.r.ya_estaban, omitidos: (res.r.sin_linea || []).length })}.<//>`}
+    ${prev && html`<${Card} eyebrow="REVISAR ANTES DE CARGAR" titulo=${def.archivo + ' · ' + prev.nombre}>
+      ${prev.tipo === 'clientes' && html`<div class="dl">
+        <div><div class="k">Filas</div><div class="v mono">${prev.datos.length}${prev.borrados ? ' (+' + prev.borrados + ' borradas en el DBF, no se cargan)' : ''}</div></div>
+        <div><div class="k">Por categoría</div><div class="v small mono">${Object.entries(prev.porCat).map(([k, v]) => k + ': ' + v).join(' · ')}</div></div>
+        <div><div class="k">Columnas reconocidas</div><div class="v small">${Object.entries(prev.mapa).map(([k, col]) => col + '→' + k).join(', ')}</div></div>
+        <div><div class="k">Se ignoran</div><div class="v small">${prev.ignoradas.join(', ') || '—'}</div></div>
+      </div><div class="hint">Solo entran PN, TD y SD; el resto se omite y se reporta. Un cliente que no viene no se toca.</div>`}
+      ${(prev.tipo === 'hist' || prev.tipo === 'histold') && html`<div class="dl">
+        <div><div class="k">Ventas</div><div class="v mono">${num(prev.total, 0)} líneas · ${fechaCorta(prev.desde)} al ${fechaCorta(prev.hasta)}</div></div>
+        <div><div class="k">Clientes con compra</div><div class="v mono">${num(prev.clientes, 0)}</div></div>
+        <div><div class="k">Se guardan</div><div class="v mono">${num(prev.lineas.length, 0)} líneas (4 semanas por cliente)</div></div>
+      </div><div class="hint">Reemplaza todo lo guardado del ${fechaCorta(prev.desde)} al ${fechaCorta(prev.hasta)}. Precios con IVA: factura con "-" ya lo trae; sin guion se multiplica por 1.13.</div>`}
+      ${prev.tipo === 'articulos' && html`<div class="dl"><div><div class="k">Artículos en el archivo</div><div class="v mono">${num(prev.filas.length, 0)}</div></div></div>
+        <div class="hint">Solo se agregan los que falten; los que ya están no cambian (sus nombres se editan en Catálogos).</div>`}
+      <div class="row" style="margin-top:14px"><${Btn} onClick=${cargar} disabled=${ocupado}>${ocupado ? 'Cargando…' : 'Cargar ' + def.archivo}<//>
+        <${Btn} variant="ghost" onClick=${() => setPrev(null)} disabled=${ocupado}>Cancelar<//></div>
+    <//>`}`;
+}
+
+function CuadroDBF({ d, subidas, leyendo, activo, onArchivo }) {
+  const [verAnt, setVerAnt] = useState(false);
+  const ult = subidas[0];
+  const ant = subidas.slice(1, 8);
+  return html`<div class=${'cuadro-dbf' + (ult ? ' ok' : '') + (activo ? ' activo' : '')}>
+    <div class="cd-nombre">${d.archivo}</div>
+    <div class="cd-que">${d.que} · <span class="muted">${d.cuando}</span></div>
+    ${ult ? html`<div class="cd-ult">
+        <div class="k">Última subida</div>
+        <div class="cd-cuando">${fechaHora(ult.cargado_en)}</div>
+        <div class="small muted">por ${ult.cargado_por_nombre || '—'} · ${ult.archivo}</div>
+        <div class="cd-res">${resumenCarga(ult)}</div>
+      </div>` : html`<div class="cd-ult vacio">Todavía no se ha subido.</div>`}
+    ${ant.length > 0 && html`<button class="linkbtn cd-ant-btn" onClick=${() => setVerAnt(!verAnt)}>${verAnt ? 'Ocultar' : 'Ver'} subidas anteriores (${ant.length})</button>`}
+    ${verAnt && html`<ul class="cd-ant">${ant.map((x) => html`<li><b>${fechaHora(x.cargado_en)}</b> · ${x.cargado_por_nombre || '—'}<div class="small muted">${resumenCarga(x)}</div></li>`)}</ul>`}
+    <label class=${'file-btn' + (leyendo ? ' dis' : '')}>${leyendo ? 'Leyendo…' : ult ? 'Volver a subir' : 'Subir ' + d.archivo}
+      <input type="file" accept=${d.tipo === 'clientes' ? '.dbf,.xlsx,.xls,.csv' : '.dbf'} style="display:none" disabled=${leyendo}
+        onChange=${(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) onArchivo(f); }} /></label>
+  </div>`;
 }

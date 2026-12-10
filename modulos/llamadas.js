@@ -17,6 +17,19 @@ let idLocal = 0;
 const nuevoId = () => 'f' + (++idLocal);
 const filaNos = () => ({ _id: nuevoId(), producto: null, cantidad: null, frecuencia: '', unidad: null, precio: null });
 const frecBase = (f) => f || '';
+/* (paso 10) "Qué le compra": solo los artículos asignados a ese proveedor, más "Otro".
+   Con proveedor no registrado salen todos los artículos. Lo ya elegido siempre se muestra. */
+function opcionesQue(d, x) {
+  if (!x.proveedor) return [];
+  const nomP = (d.actores.find((a) => a.codigo === x.proveedor) || {}).nombre || x.proveedor;
+  const asig = x.proveedor === 'otro' ? null : d.provArt.filter((a) => a.proveedor === x.proveedor);
+  const marcas = d.marcas.filter((m) => !asig || asig.some((a) => a.marca === m.codigo) || x.que === 'm:' + m.codigo);
+  const prods = d.productos.filter((p) => (asig ? asig.some((a) => a.producto === p.codigo) : false) || x.que === 'p:' + p.codigo);
+  const g = asig ? 'Artículos de ' + nomP : 'Artículos registrados';
+  return marcas.map((m) => ({ v: 'm:' + m.codigo, t: m.codigo, g }))
+    .concat(prods.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g })))
+    .concat([{ v: 'otro', t: 'Otro (no está en la lista)', g: 'Otro' }]);
+}
 const filaComp = () => ({ _id: nuevoId(), proveedor: '', proveedor_otro: '', que: '', que_otro: '', cantidad: null, frecuencia: '', unidad: null, precio: null });
 
 export default function Llamadas({ ctx }) {
@@ -133,9 +146,9 @@ function Editor({ ctx, id }) {
   const c = useCarga(async () => {
     const ll = await q(sb.from('v_llamadas').select('*').eq('id', id).maybeSingle());
     if (!ll) throw new Error('La llamada no existe o no es suya.');
-    const [cli, productos, marcas, actores, bloques, motivos] = await Promise.all([
+    const [cli, productos, marcas, actores, bloques, motivos, provArt] = await Promise.all([
       q(sb.from('clientes').select('*').eq('codigo', ll.cliente).single()),
-      catalogo('productos'), catalogo('marcas'), catalogo('actores'), catalogo('tipos_bloque'), catalogo('motivos_baja')
+      catalogo('productos'), catalogo('marcas'), catalogo('actores'), catalogo('tipos_bloque'), catalogo('motivos_baja'), catalogo('prov_articulos')
     ]);
     const bajaPrevia = await q(sb.from('bajas_cliente').select('id, estado, llamada_id').eq('cliente', ll.cliente).eq('estado', 'pendiente'));
     // solicitudes ya creadas desde esta llamada (al corregir una devuelta no se repiten)
@@ -143,8 +156,8 @@ function Editor({ ctx, id }) {
       ctx.tiene('sol_precio') ? q(sb.from('solicitudes_precio').select('id').eq('llamada_id', id)) : [],
       ctx.tiene('sol_credito') ? q(sb.from('solicitudes_credito').select('id').eq('llamada_id', id)) : []
     ]);
-    const uc = await q(sb.from('ultima_compra').select('*').eq('cliente', ll.cliente).maybeSingle());
-    return { ll, cli, productos, marcas, actores: actores.filter((a) => a.codigo !== 'DISTHARSA'), bloques, motivos, bajaPrevia, uc,
+    const uc = await rpc('consumo_cliente', { p_cliente: ll.cliente });   // consumo de 4 semanas (HIST/HISTOLD)
+    return { ll, cli, productos, marcas, provArt, actores: actores.filter((a) => a.codigo !== 'DISTHARSA'), bloques, motivos, bajaPrevia, uc,
       yaPrecio: precioPrevio.length > 0, yaCredito: creditoPrevio.length > 0 };
   }, [id]);
   return html`<${Estado} c=${c}>${(d) => html`<${Formulario} key=${d.ll.cliente} ctx=${ctx} d=${d} onRecargar=${c.recargar} />`}<//>`;
@@ -153,10 +166,11 @@ function Editor({ ctx, id }) {
 /* Lo guardado antes (borrador o llamada devuelta) → estado de la pantalla */
 function desdeGuardado(ll, cli, uc) {
   const p = ll.datos_autorizados || {};
-  // (paso 8) llamada nueva: lo que nos compra arranca con su última compra (HIST/HISTOLD)
+  // llamada nueva: lo que nos compra arranca con su consumo de 4 semanas (HIST/HISTOLD):
+  // la cantidad es lo de 4 semanas, por eso "cada cuánto" arranca en Mensual
   if (!ll.datos_autorizados && ll.estado === 'abierta' && uc && (uc.productos || []).length) {
     p.version = 2;
-    p.nos_compra = uc.productos.map((x) => ({ producto: x.producto, cantidad: x.cantidad, frecuencia: '', unidad: null, precio: x.precio, de_hist: true }));
+    p.nos_compra = uc.productos.map((x) => ({ producto: x.producto, cantidad: Number(x.cantidad), frecuencia: 'mensual', unidad: null, precio: x.precio === null ? null : Number(x.precio), de_hist: true }));
   }
   const form = p.form || { quien_atendio: ll.quien_atendio || '', telefono_contacto: ll.telefono_contacto || cli.telefonos || '',
     tercero_nombre: ll.tercero_nombre || '', tercero_relacion: ll.tercero_relacion || '' };
@@ -318,8 +332,12 @@ function Formulario({ ctx, d, onRecargar }) {
       <label class=${'nonos' + (noNos ? ' on' : '')}><input type="checkbox" checked=${noNos}
         onChange=${(e) => setNoNos(e.target.checked)} /> No nos compra nada</label>
       ${noNos && nos.length > 0 && html`<div class="hint warn">Las ${nos.length} fila(s) escritas no se guardarán mientras esté marcado "No nos compra nada".</div>`}
-      ${d.uc && html`<div class="uc-info">Última compra según el sistema: <b>${fecha(d.uc.fecha)}</b>${(d.uc.facturas || []).length ? ' · factura ' + d.uc.facturas.join(', ') : ''} · precios con IVA.
-        ${nos.some((x) => x.de_hist) ? ' Se llenó solo: confirme con el cliente cantidades y cada cuánto.' : ''}</div>`}
+      ${d.uc ? html`<div class="uc-info">Última compra: <b>${fecha(d.uc.ultima_fecha)}</b>${(d.uc.ultimas_facturas || []).length ? ' · factura ' + d.uc.ultimas_facturas.join(', ') : ''}.
+        <span class="uc-det">${d.uc.modo === 'reciente' ? 'Consumo de las últimas 4 semanas' : 'No ha comprado en las últimas 4 semanas: consumo de las 4 semanas antes de su última compra'},
+        del ${fecha(d.uc.desde)} al ${fecha(d.uc.hasta)} (${d.uc.facturas} ${d.uc.facturas === 1 ? 'factura' : 'facturas'}). Precio con IVA de su factura más reciente.
+        ${nos.some((x) => x.de_hist) ? ' Se llenó solo: confirme con el cliente cantidades y cada cuánto.' : ''}</span>
+        ${d.uc.corte < hoyISO() ? html`<span class="uc-det muted">Ventas cargadas hasta el ${fecha(d.uc.corte)}.</span>` : ''}</div>`
+      : html`<div class="uc-info">Sin compras en HIST/HISTOLD para este cliente.</div>`}
       ${!noNos && !nos.length && html`<div class="muted small">Sin productos. Pulse "+ Agregar producto" o marque "No nos compra nada".</div>`}
       ${!noNos && nos.map((x, i) => html`<div class="compra-fila" key=${x._id}>
         <${Campo} label=${'Producto ' + (i + 1)}><${SelProducto} valor=${x.producto} productos=${d.productos} amb=${!x.producto} onChange=${(v) => cambiarNos(x._id, { producto: v })} /><//>
@@ -337,16 +355,16 @@ function Formulario({ ctx, d, onRecargar }) {
         <${Campo} label=${'Proveedor ' + (i + 1)}>
           <${Combo} amb=${!x.proveedor} valor=${x.proveedor} placeholder="Escriba a quién le compra" label="Proveedor"
             opciones=${d.actores.map((a) => ({ v: a.codigo, t: a.nombre || a.codigo })).concat([{ v: 'otro', t: 'Otro (escribir)' }])}
-            onChange=${(v) => cambiarComp(x._id, { proveedor: v })} />
+            onChange=${(v) => cambiarComp(x._id, { proveedor: v, que: v && v === x.proveedor ? x.que : '' })} />
           ${x.proveedor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${x.proveedor_otro} onInput=${(e) => cambiarComp(x._id, { proveedor_otro: e.target.value })} />`}
         <//>
         <${Campo} label="Qué le compra">
-          <${Combo} amb=${!x.que} valor=${x.que} placeholder="Escriba marca o producto" label="Qué le compra"
-            opciones=${d.marcas.map((m) => ({ v: 'm:' + m.codigo, t: m.codigo, g: 'Marcas de la competencia' }))
-              .concat(d.productos.map((p) => ({ v: 'p:' + p.codigo, t: p.codigo + ' · ' + p.nombre, g: 'Tipo de producto (nuestro catálogo)' })))
-              .concat([{ v: 'otro', t: 'Otro (escribir)', g: 'Otro' }])}
-            onChange=${(v) => cambiarComp(x._id, { que: v })} />
-          ${x.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Qué le compra" value=${x.que_otro} onInput=${(e) => cambiarComp(x._id, { que_otro: e.target.value })} />`}
+          <${Combo} amb=${!x.que && !!x.proveedor} disabled=${!x.proveedor} valor=${x.que} label="Qué le compra"
+            placeholder=${x.proveedor ? 'Escriba el artículo' : 'Elija primero el proveedor'}
+            opciones=${opcionesQue(d, x)} onChange=${(v) => cambiarComp(x._id, { que: v })} />
+          ${x.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Qué le compra (como lo dice el cliente)" value=${x.que_otro} onInput=${(e) => cambiarComp(x._id, { que_otro: e.target.value })} />
+            <div class="hint">No está registrado: al cerrar la llamada le llega aviso a la supervisora para agregarlo.</div>`}
+          ${x.proveedor === 'otro' && x.que !== 'otro' && html`<div class="hint">Proveedor no registrado: la supervisora recibirá aviso para agregarlo.</div>`}
         <//>
         <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarComp(x._id, { cantidad: n })} /><//>
         <${Campo} label="Cada cuánto"><${FrecIn} valor=${x.frecuencia} amb=${!frecOk(x.frecuencia)} onChange=${(v) => cambiarComp(x._id, { frecuencia: v })} /><//>

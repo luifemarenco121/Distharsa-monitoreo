@@ -12,14 +12,15 @@ export const MENU = [
   { id: 'aut-precio', modulos: ['aut_precio'], label: 'Autorizar precios', sub: 'bandeja por producto', archivo: 'precios.js', vista: 'autorizar' },
   { id: 'sol-credito', modulos: ['sol_credito'], label: 'Solicitud de crédito', sub: 'crear y seguimiento', archivo: 'credito.js', vista: 'solicitar' },
   { id: 'aut-credito', modulos: ['aut_credito'], label: 'Autorizar crédito', sub: 'bandeja', archivo: 'credito.js', vista: 'autorizar' },
-  { id: 'bajas', modulos: ['aut_baja'], label: 'Bajas de clientes', sub: 'aprobar y reactivar', archivo: 'bajas.js' },
-  { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'CLIENTE.DBF y precios', archivo: 'cargas.js' },
+  { id: 'admin', modulos: ['aut_baja', 'empleados', 'diccionario'], label: 'Administración', sub: 'clientes, productos, proveedores, empleados', archivo: 'admin.js' },
+  { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'archivos DBF y precios', archivo: 'cargas.js' },
   { id: 'personal', modulos: ['rep_personal'], label: 'Reporte de personal', sub: 'acciones', archivo: 'personal.js', vista: 'reportar' },
-  { id: 'empleados', modulos: ['empleados'], label: 'Empleados', sub: 'catálogo y anulaciones', archivo: 'personal.js', vista: 'empleados' },
   { id: 'eliminados', modulos: ['verificacion_llamadas'], roles: ['supervisora', 'gerencia'], label: 'Eliminados', sub: 'quién borró qué', archivo: 'eliminados.js' },
   { id: 'exportar', modulos: ['export'], label: 'Exportar', sub: 'Excel por fechas', archivo: 'exportar.js' },
-  { id: 'catalogos', modulos: ['diccionario'], label: 'Catálogos', sub: 'productos, marcas, distribuidores', archivo: 'catalogos.js' },
   { id: 'usuarios', modulos: ['asignacion_modulos'], label: 'Usuarios y módulos', sub: 'accesos', archivo: 'asignacion.js' },
+  { id: 'bajas', oculto: true, modulos: ['aut_baja'], label: 'Administración', archivo: 'admin.js', vista: 'clientes' },
+  { id: 'empleados', oculto: true, modulos: ['empleados'], label: 'Administración', archivo: 'admin.js', vista: 'empleados' },
+  { id: 'catalogos', oculto: true, modulos: ['diccionario'], label: 'Administración', archivo: 'admin.js', vista: 'proveedores' },
   { id: 'taller', modulos: ['taller'], label: 'Taller', sub: 'reservado', archivo: 'taller.js' }
 ];
 
@@ -106,12 +107,12 @@ function Shell({ ses, onSalir, onCambiar }) {
     ses, uid: ses.uid, yo: ses.perfil, tiene: (m) => ses.modulos.has(m),
     navegar, params: ruta.params
   };
-  const nav = (m) => html`<button class=${actual && actual.id === m.id ? 'on' : ''} onClick=${() => navegar(m.id)}>
+  const nav = (m) => html`<button class=${actual && (actual.id === m.id || (actual.oculto && actual.archivo === m.archivo)) ? 'on' : ''} onClick=${() => navegar(m.id)}>
     <div class="lbl">${m.label}</div><div class="sub">${m.sub}</div></button>`;
   return html`<div class="app">
     <aside class="sidebar">
       <div class="brand"><div class="kicker">DISTHARSA</div><h1>Monitoreo comercial</h1></div>
-      <nav class="nav">${items.map(nav)}</nav>
+      <nav class="nav">${items.filter((m) => !m.oculto).map(nav)}</nav>
       <div class="side-foot">
         <div class="quien">${ses.perfil.nombre}</div>
         <div class="rol">${ROL[ses.perfil.rol] || ses.perfil.rol}${ses.perfil.etiqueta_autorizacion ? ' · ' + ses.perfil.etiqueta_autorizacion : ''}</div>
@@ -124,7 +125,7 @@ function Shell({ ses, onSalir, onCambiar }) {
           <b style="font-family:var(--display)">DISTHARSA · ${ses.perfil.nombre}</b>
           <span><button style="color:#B9C7D4;font-size:12px;margin-right:12px" onClick=${onCambiar}>Cambiar usuario</button><button style="color:#B9C7D4;font-size:12px" onClick=${onSalir}>Salir</button></span>
         </div>
-        <div class="tabs">${items.map((m) => html`<button class=${actual && actual.id === m.id ? 'on' : ''} onClick=${() => navegar(m.id)}>${m.label}</button>`)}</div>
+        <div class="tabs">${items.filter((m) => !m.oculto).map((m) => html`<button class=${actual && actual.id === m.id ? 'on' : ''} onClick=${() => navegar(m.id)}>${m.label}</button>`)}</div>
       </div>
       ${errorMod && html`<div class="wrap"><${Banner} tipo="error">${errorMod}<//></div>`}
       ${Comp && actual && html`<${Comp} key=${actual.id} ctx=${ctx} vista=${actual.vista} />`}

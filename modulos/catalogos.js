@@ -5,8 +5,8 @@
 import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion, Combo } from '../ui.js';
 import { sb, q, limpiarCatalogo } from '../supabase-client.js';
 
-const sinT = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const TIPOS_ACTOR = [{ v: 'distribuidora', t: 'Distribuidora' }, { v: 'proveedor', t: 'Proveedor' }, { v: 'molino', t: 'Molino' }, { v: 'origen', t: 'Origen / fabricante' }];
+export const sinT = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export const TIPOS_ACTOR = [{ v: 'distribuidora', t: 'Distribuidora' }, { v: 'proveedor', t: 'Proveedor' }, { v: 'molino', t: 'Molino' }, { v: 'origen', t: 'Origen / fabricante' }];
 const limpiarTodo = () => ['productos', 'marcas', 'actores', 'equivalencias'].forEach(limpiarCatalogo);
 
 export default function Catalogos() {
@@ -52,7 +52,7 @@ export default function Catalogos() {
 }
 
 /* Lista + formulario de alta/edición para un catálogo con clave 'codigo' */
-function Tabla({ tabla, filas, campos, ver, cols, titulo, onCambio, sinActivo }) {
+export function Tabla({ tabla, filas, campos, ver, cols, titulo, onCambio, sinActivo }) {
   const vacio = () => Object.fromEntries(campos.map((c) => [c.k, c.check ? false : '']));
   const [f, setF] = useState(null);          // null = cerrado; {…, _edit} = editando
   const [buscar, setBuscar] = useState('');
@@ -104,7 +104,7 @@ function Tabla({ tabla, filas, campos, ver, cols, titulo, onCambio, sinActivo })
     <//>`;
 }
 
-function Equivalencias({ d, onCambio }) {
+export function Equivalencias({ d, onCambio }) {
   const [n, setN] = useState({ marca: '', producto: '' });
   const marcas = d.marcas.filter((m) => m.activo);
   const sinEq = marcas.filter((m) => !d.eq.some((e) => e.marca === m.codigo));

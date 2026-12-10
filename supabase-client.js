@@ -70,6 +70,7 @@ export async function catalogo(nombre) {
     marcas: () => sb.from('marcas_competencia').select('codigo, fabricante').eq('activo', true).order('codigo'),
     actores: () => sb.from('actores_mercado').select('codigo, nombre, tipo, es_proveedor_distharsa').eq('activo', true).order('codigo'),
     equivalencias: () => sb.from('equivalencias').select('marca, producto, prioridad').order('prioridad'),
+    prov_articulos: () => sb.from('proveedor_articulos').select('proveedor, marca, producto').order('id'),
     tipos_bloque: () => sb.from('tipos_bloque').select('*').eq('activo', true).order('orden'),
     motivos_baja: () => sb.from('motivos_baja').select('*').eq('activo', true).order('orden'),
     tipos_accion: () => sb.from('tipos_accion_personal').select('*').eq('activo', true).order('orden'),
