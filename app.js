@@ -12,6 +12,8 @@ export const MENU = [
   { id: 'aut-precio', modulos: ['aut_precio'], label: 'Autorizar precios', sub: 'bandeja por producto', archivo: 'precios.js', vista: 'autorizar' },
   { id: 'sol-credito', modulos: ['sol_credito'], label: 'Solicitud de crédito', sub: 'crear y seguimiento', archivo: 'credito.js', vista: 'solicitar' },
   { id: 'aut-credito', modulos: ['aut_credito'], label: 'Autorizar crédito', sub: 'bandeja', archivo: 'credito.js', vista: 'autorizar' },
+  { id: 'estados', modulos: ['estados_cuenta'], label: 'Estados de cuenta', sub: 'facturas, abonos y cheques', archivo: 'estados.js' },
+  { id: 'abonos', modulos: ['abonos'], label: 'Abonos', sub: 'registrar cobros', archivo: 'abonos.js' },
   { id: 'admin', modulos: ['aut_baja', 'empleados', 'diccionario'], label: 'Administración', sub: 'clientes, productos, proveedores, empleados', archivo: 'admin.js' },
   { id: 'cargas', modulos: ['carga_clientes', 'aut_precio'], label: 'Cargar datos', sub: 'archivos DBF y precios', archivo: 'cargas.js' },
   { id: 'personal', modulos: ['rep_personal'], label: 'Reporte de personal', sub: 'acciones', archivo: 'personal.js', vista: 'reportar' },

@@ -518,3 +518,23 @@ h2 .cli-rel{font-size:13px;margin-left:6px}
 .notif-pedir{width:300px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(8,23,38,.18);padding:12px 14px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .notif-pedir span{flex:1 1 100%}
 .notif-win{background:var(--amber-soft);color:#6b4d0e;font-size:12.5px;padding:8px 12px;border-bottom:1px solid var(--line)}
+
+/* (paso 18) estados de cuenta y abonos */
+.foto-comp{max-width:100%;max-height:75vh;display:block;margin:0 auto;border-radius:8px}
+tr.anulada td{color:var(--muted);text-decoration:line-through}
+tr.anulada td .sub,tr.anulada td .chip{text-decoration:none}
+tr.fila-hoy td{background:var(--amber-soft)}
+.stat .v.rojo{color:var(--red)}
+.sol.elegido{background:var(--teal-soft)}
+tfoot td{border-top:2px solid var(--line);padding-top:10px}
+.form-abono .grid{margin-top:4px}
+.facturas-llamada .vencida{color:var(--red);font-weight:700}
+.solo-print{display:none}
+@media print{
+  .no-print,.tabs-in,.notif,.toasts,.page-head p{display:none!important}
+  .solo-print{display:block;margin-bottom:10px;font-size:14px}
+  .main{padding:0!important}
+  .card{break-inside:avoid;box-shadow:none}
+  .stat-cli{border-width:1px}
+}
+td .btn.sm{white-space:nowrap}

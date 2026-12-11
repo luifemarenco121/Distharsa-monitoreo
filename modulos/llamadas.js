@@ -310,6 +310,7 @@ function Formulario({ ctx, d, onRecargar }) {
       <${StatC} k="Última compra" v=${fecha(cli.ultima_compra)} />
       <${StatC} k="Teléfonos" v=${telefonos.join(' · ') || '—'} />
     </div>
+    <${FacturasCliente} ctx=${ctx} cliente=${cli.codigo} />
 
     <${Card} eyebrow="1" titulo="Contacto y gestión">
       <div class="grid">
@@ -428,6 +429,21 @@ const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor
 // =====================================================================
 // Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
 // =====================================================================
+// (paso 18) facturas de crédito con saldo (del estado de cuenta de Diana), vencidas en rojo
+function FacturasCliente({ ctx, cliente }) {
+  const c = useCarga(() => rpc('facturas_pendientes', { p_cliente: cliente }).catch(() => []), [cliente]);
+  const l = c.datos || [];
+  if (!l.length) return null;
+  const tot = l.reduce((s, x) => s + Number(x.saldo), 0), venc = l.filter((x) => x.dias_vencida > 0);
+  return html`<${Card} eyebrow="ESTADO DE CUENTA" titulo=${'Facturas de crédito pendientes: ' + dinero(tot)}
+      acciones=${ctx.tiene('abonos') && html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('abonos', { cliente })}>Registrar abono<//>`}>
+    ${venc.length > 0 && html`<${Banner} tipo="error">${venc.length} factura(s) vencida(s) por ${dinero(venc.reduce((s, x) => s + Number(x.saldo), 0))}<//>`}
+    <div class="scroll facturas-llamada"><table><thead><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="num">Saldo</th></tr></thead>
+      <tbody>${l.map((x) => html`<tr><td class="mono">${x.documento}</td><td class="mono">${fecha(x.fecha)}</td>
+        <td class=${'mono' + (x.dias_vencida > 0 ? ' vencida' : '')}>${fecha(x.vence)}${x.dias_vencida > 0 ? ' · ' + x.dias_vencida + ' días' : ''}</td>
+        <td class="num mono">${dinero(x.saldo)}</td></tr>`)}</tbody></table></div>
+  <//>`;
+}
 // (paso 17) razón de la llamada (tipo de gestión) con su nombre, no el código interno
 const RAZON = { atencion: 'Atención', bajo_consumo: 'Bajo consumo', cobro: 'Cobro', seguimiento: 'Seguimiento', reactivacion: 'Reactivación', otro: 'Otro' };
 let razonCat = null;

@@ -191,6 +191,16 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Avisos de Windows: la campana pide permiso una vez ("Activar"); con la pestaña minimizada o detrás de otra ventana, cada notificación nueva sale abajo a la derecha. El aviso de posible robo se queda hasta que lo cierren. La pestaña muestra "(N)" sin leer. Requiere la página abierta (minimizada sirve, cerrada no).
 - Archivos: ui.js, styles.css, modulos/llamadas.js, verificacion.js, credito.js, precios.js, bajas.js. md5 en md5_web_paso17.txt.
 
+## Paso 18: estados de cuenta, abonos y cheques (módulo de Diana)
+
+- SQL: `26_estados_cuenta.sql` (tablas facturas_hist, cxc_facturas, cxc_abonos, cxc_aplicaciones, cxc_cuadres; 3 vistas; bucket privado "comprobantes" para fotos; módulos estados_cuenta y abonos ya asignados). Verificación final: tablas=5, vistas=3, funciones=7, modulos=2.
+- Archivo de facturas: cada carga de HIST guarda las facturas (por cliente, número, fecha y total) aunque ventas_hist solo guarde 4 semanas. Subir HISTOLD + HIST una vez después de pegar el 26.
+- Estados de cuenta (Diana, Gloria, Gerencia): agregar factura de crédito por número (trae cliente, fecha y monto de HIST, +13% si no lleva "-"; marca retención 1%, código relacionado o "no está en HIST"); anular con motivo; abonos por confirmar; cheques por fecha de reserva; cuadre con el sistema; estado de cuenta imprimible.
+- Abonos (todas las monitoras): cliente, monto, forma, factura, foto obligatoria en transferencia y cheque, cheque con banco, número y fecha de reserva. Cuenta en el libro solo cuando Diana lo confirma.
+- Cuadre: en cada carga de CLIENTE.DBF compara SALFN contra el libro; avisa a Estados de cuenta si no cuadra 3 cargas seguidas, con la causa probable.
+- En la llamada: tarjeta "Facturas de crédito pendientes" con las vencidas en rojo y botón "Registrar abono".
+- Archivos: app.js, styles.css, modulos/llamadas.js y NUEVOS modulos/abonos.js, modulos/estados.js. md5 en md5_web_paso18.txt.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
