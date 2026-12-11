@@ -1,7 +1,7 @@
 // Módulo BAJAS (aut_baja): aprobar/rechazar bajas reportadas en llamadas y
 // reactivar un cliente dado de baja por error (RPC reactivar_cliente, solo
 // Supervisora o Gerencia). La baja original nunca se borra.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, BuscadorCliente, dinero, fechaHora, BotonEliminar, esSupervision } from '../ui.js';
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, ModalTexto, Estado, useCarga, accion, BuscadorCliente, dinero, fechaHora, BotonEliminar, esSupervision, ClienteTxt } from '../ui.js';
 import { sb, q, rpc } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
@@ -29,8 +29,8 @@ function Pendientes({ ctx }) {
   return html`<${Estado} c=${c}>${(l) => html`<${Card} titulo=${l.length + ' pendiente(s)'} flush>
     ${!l.length ? html`<${Vacio} titulo="Sin bajas pendientes" />` : html`<div class="sol-list">${l.map((b) => {
       const propia = b.reportado_por === ctx.uid;
-      return html`<div class="sol"><div><div class="who">${b.cliente_nombre}</div>
-          <div class="meta">${b.cliente} · ruta ${b.ruta || '—'} · reportó ${b.reportado_por_nombre} ${fechaHora(b.creado_en)}</div>
+      return html`<div class="sol"><div><div class="who"><${ClienteTxt} codigo=${b.cliente} nombre=${b.cliente_nombre} cat=${b.categoria} /></div>
+          <div class="meta">ruta ${b.ruta || '—'} · reportó ${b.reportado_por_nombre} ${fechaHora(b.creado_en)}</div>
           <div class="prods"><b>${b.motivo_nombre}</b>${b.detalle ? ' — ' + b.detalle : ''}</div></div>
         <div class="right">${(propia || esSupervision(ctx)) && html`<${BotonEliminar} tipo="baja" id=${b.id} que=${'la baja de ' + b.cliente_nombre} onListo=${c.recargar} />`}
           ${propia ? html`<span class="propia">Usted la reportó: no puede resolverla</span>` : html`<div class="row">
@@ -70,7 +70,7 @@ function Historial() {
   return html`<${Estado} c=${c}>${({ bajas, react }) => html`
     <${Card} titulo="Bajas resueltas" flush>${!bajas.length ? html`<${Vacio} />` : html`<div class="scroll"><table>
       <thead><tr><th>Cliente</th><th>Motivo</th><th>Reportó</th><th>Estado</th><th>Resolvió</th><th>Cliente hoy</th></tr></thead>
-      <tbody>${bajas.map((b) => html`<tr><td>${b.cliente_nombre}<div class="sub">${b.cliente}</div></td><td>${b.motivo_nombre}<div class="sub">${b.detalle || ''}</div></td>
+      <tbody>${bajas.map((b) => html`<tr><td><${ClienteTxt} codigo=${b.cliente} nombre=${b.cliente_nombre} cat=${b.categoria} /></td><td>${b.motivo_nombre}<div class="sub">${b.detalle || ''}</div></td>
         <td>${b.reportado_por_nombre}</td><td><${Chip} tono=${TONO[b.estado]}>${b.estado}<//></td>
         <td>${b.resuelto_por_nombre || '—'}<div class="sub">${fechaHora(b.resuelto_en)} ${b.observaciones || ''}</div></td>
         <td>${b.cliente_activo ? html`<${Chip} tono="teal">activo<//>` : html`<${Chip}>de baja<//>`}</td></tr>`)}</tbody></table></div>`}<//>

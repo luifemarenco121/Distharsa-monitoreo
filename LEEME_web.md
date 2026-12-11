@@ -182,6 +182,15 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - Verificación: el detalle muestra siempre Sistema · Cliente · diferencia · motivo; pestaña "Diferencias de saldo" con filtro por fechas, ruta y motivo, y resumen por ruta.
 - Archivos: modulos/llamadas.js, modulos/verificacion.js, styles.css, ui.js (avisos de robo en rojo). md5 en md5_web_paso16.txt.
 
+## Paso 17: cuadro del cliente, razón de la llamada y avisos de Windows
+
+- SQL: `25_parche_categoria_vistas.sql` (agrega `categoria` al final de v_bajas, v_creditos y v_saldo_diferencias).
+- Cuadro CLIENTE (código grande, PN/SD/TD, ruta) primero en la llamada y en el detalle de Verificación. El "(1495)" al final del nombre se muestra como "relacionado 1495", no como código.
+- Código + tipo junto al nombre en: llamadas (en curso, devueltas, mis llamadas), Verificación (lista, detalle, diferencias de saldo), solicitudes de crédito, de precio y bajas.
+- Razón de la llamada (tipo de gestión) con su nombre: columna en la lista de Verificación, cuadro en el detalle y en "Mis llamadas".
+- Avisos de Windows: la campana pide permiso una vez ("Activar"); con la pestaña minimizada o detrás de otra ventana, cada notificación nueva sale abajo a la derecha. El aviso de posible robo se queda hasta que lo cierren. La pestaña muestra "(N)" sin leer. Requiere la página abierta (minimizada sirve, cerrada no).
+- Archivos: ui.js, styles.css, modulos/llamadas.js, verificacion.js, credito.js, precios.js, bajas.js. md5 en md5_web_paso17.txt.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.

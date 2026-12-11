@@ -9,7 +9,7 @@
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
   Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES, Combo, FrecIn, frecOk
-, NumIn, etiquetaFrec, ModalEliminar, esSupervision } from '../ui.js';
+, NumIn, etiquetaFrec, ModalEliminar, esSupervision, ClienteTxt, TituloCli, FichaCliente } from '../ui.js';
 import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
@@ -39,9 +39,9 @@ export default function Llamadas({ ctx }) {
   const { params, navegar } = ctx;
   if (params.llamada) return html`<${Editor} ctx=${ctx} id=${params.llamada} />`;
   const tab = params.tab || 'nueva';
-  const abiertas = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, inicio, fecha')
+  const abiertas = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, categoria, inicio, fecha')
     .eq('monitora_id', ctx.uid).eq('estado', 'abierta').order('inicio', { ascending: false })), []);
-  const devueltas = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, fecha, revision_motivo, revisado_por_nombre, revisado_en, veces_devuelta')
+  const devueltas = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, categoria, fecha, revision_motivo, revisado_por_nombre, revisado_en, veces_devuelta')
     .eq('monitora_id', ctx.uid).eq('revision', 'devuelta').order('revisado_en', { ascending: false })), []);
   const nA = abiertas.datos ? abiertas.datos.length : 0, nD = devueltas.datos ? devueltas.datos.length : 0;
   const ir = (t) => navegar('llamadas', { tab: t });
@@ -56,14 +56,14 @@ export default function Llamadas({ ctx }) {
     ${tab === 'nueva' && html`<${Nueva} ctx=${ctx} abiertas=${nA} />`}
     ${tab === 'curso' && html`<${Estado} c=${abiertas}>${(l) => html`<${Card} titulo="Llamadas sin cerrar" flush>
       ${!l.length ? html`<${Vacio} titulo="No tiene llamadas abiertas" />` : html`<div class="sol-list">${l.map((x) => html`
-        <div class="sol"><div><div class="who">${x.cliente_nombre}</div><div class="meta">${x.cliente} · iniciada ${fecha(x.fecha)} ${hora(x.inicio)}</div></div>
+        <div class="sol"><div><div class="who"><${ClienteTxt} codigo=${x.cliente} nombre=${x.cliente_nombre} cat=${x.categoria} /></div><div class="meta">iniciada ${fecha(x.fecha)} ${hora(x.inicio)}</div></div>
           <div class="right"><${Btn} sm onClick=${() => navegar('llamadas', { llamada: x.id })}>Continuar<//>
             <${BotonEliminar} x=${x} onListo=${abiertas.recargar} /></div></div>`)}</div>`}
     <//>`}<//>`}
     ${tab === 'devueltas' && html`<${Estado} c=${devueltas}>${(l) => html`<${Card} titulo="Devueltas por la supervisora" flush>
       ${!l.length ? html`<${Vacio} titulo="Nada devuelto" texto="Cuando Gloria devuelva una llamada, aparece aquí con el motivo." />` : html`<div class="sol-list">${l.map((x) => html`
-        <div class="sol"><div><div class="who">${x.cliente_nombre}</div>
-          <div class="meta">${x.cliente} · llamada del ${fecha(x.fecha)} · devuelta por ${x.revisado_por_nombre} ${fechaHoraCorta(x.revisado_en)}${x.veces_devuelta > 1 ? ' · ' + x.veces_devuelta + ' veces' : ''}</div>
+        <div class="sol"><div><div class="who"><${ClienteTxt} codigo=${x.cliente} nombre=${x.cliente_nombre} cat=${x.categoria} /></div>
+          <div class="meta">llamada del ${fecha(x.fecha)} · devuelta por ${x.revisado_por_nombre} ${fechaHoraCorta(x.revisado_en)}${x.veces_devuelta > 1 ? ' · ' + x.veces_devuelta + ' veces' : ''}</div>
           <div class="rev-nota" style="margin:8px 0 0">Motivo: ${x.revision_motivo}</div></div>
           <div class="right"><${Btn} variant="gold" sm onClick=${() => navegar('llamadas', { llamada: x.id })}>Corregir y reenviar<//></div></div>`)}</div>`}
     <//>`}<//>`}
@@ -108,7 +108,7 @@ function Nueva({ ctx, abiertas }) {
       <${BuscadorCliente} onElegir=${setCli} rutasPropias=${misRutas} />
       ${cli && html`<div class="block">
         <div class="dl">
-          <div><div class="k">Cliente</div><div class="v"><b>${cli.nombre}</b><div class="mono small">${cli.codigo}</div></div></div>
+          <div><div class="k">Cliente</div><div class="v"><${ClienteTxt} codigo=${cli.codigo} nombre=${cli.nombre} cat=${cli.categoria} /></div></div>
           <div><div class="k">Categoría · ruta</div><div class="v">${cli.categoria} · ${cli.ruta || '—'} ${fuera ? html`<${Chip} tono="amber">fuera de cartera<//>` : ''}</div></div>
           <div><div class="k">Saldo en sistema</div><div class="v mono">${dinero(cli.saldo_sistema)}</div></div>
           <div><div class="k">Última compra</div><div class="v mono">${fecha(cli.ultima_compra)}</div></div>
@@ -125,14 +125,14 @@ function Nueva({ ctx, abiertas }) {
 
 function MisLlamadas({ ctx }) {
   const [dia, setDia] = useState(hoyISO());
-  const c = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, estado, inicio, revision, fuera_de_cartera, quien_atendio')
+  const c = useCarga(() => q(sb.from('v_llamadas').select('id, cliente, cliente_nombre, categoria, estado, inicio, revision, fuera_de_cartera, quien_atendio, datos_autorizados')
     .eq('monitora_id', ctx.uid).eq('fecha', dia).order('inicio', { ascending: false })), [dia]);
   return html`<${Card} titulo="Mis llamadas" acciones=${html`<input class="in" type="date" value=${dia} onChange=${(e) => setDia(e.target.value)} />`} flush>
     <${Estado} c=${c}>${(l) => !l.length ? html`<${Vacio} titulo="Sin llamadas ese día" />` : html`<div class="scroll"><table>
-      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió</th><th></th><th>Revisión</th></tr></thead>
+      <thead><tr><th>Hora</th><th>Cliente</th><th>Atendió · razón</th><th></th><th>Revisión</th></tr></thead>
       <tbody>${l.map((x) => html`<tr>
-        <td class="mono">${hora(x.inicio)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}${x.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
-        <td>${x.quien_atendio || '—'}</td>
+        <td class="mono">${hora(x.inicio)}</td><td><${ClienteTxt} codigo=${x.cliente} nombre=${x.cliente_nombre} cat=${x.categoria} />${x.fuera_de_cartera ? html`<div class="sub">fuera de cartera</div>` : ''}</td>
+        <td>${x.quien_atendio || '—'}<div class="sub">${razonTxt((x.datos_autorizados || {}).bloques)}</div></td>
         <td>${x.estado === 'abierta' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Continuar<//>`
           : x.revision === 'confirmada' ? html`<${Btn} sm variant="ghost" onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Ver<//>`
           : html`<${Btn} sm variant=${x.revision === 'devuelta' ? 'gold' : 'ghost'} onClick=${() => ctx.navegar('llamadas', { llamada: x.id })}>Editar<//>`}
@@ -298,12 +298,13 @@ function Formulario({ ctx, d, onRecargar }) {
 
   if (!editable) return html`<${VistaLlamada} ctx=${ctx} d=${d} ini=${ini} saldoRef=${saldoRef} />`;
   const otroBloque = (t) => (d.bloques.find((x) => x.codigo === t) || {});
-  return html`<${Pagina} titulo=${cli.nombre} texto=${`Código ${cli.codigo} · ${cli.categoria} · ruta ${cli.ruta || '—'}`}>
+  return html`<${Pagina} titulo=${html`<${TituloCli} nombre=${cli.nombre} />`}>
     ${ll.revision === 'devuelta' && html`<${Banner} tipo="error"><b>Devuelta por ${ll.revisado_por_nombre}:</b> ${ll.revision_motivo}<br/>Corrija y pulse "Corregir y reenviar".<//>`}
     ${cerradaEnRevision && html`<${Banner} tipo="info">Esta llamada ya está cerrada y espera la revisión de la supervisora. Puede corregirla hasta que la confirme.<//>`}
     ${ll.fuera_de_cartera && html`<${Banner} tipo="warn">Cliente fuera de su cartera: la llamada queda marcada.<//>`}
     <div class="llamada-cols"><div class="llamada-main">
     <div class="stats">
+      <${FichaCliente} codigo=${cli.codigo} cat=${cli.categoria} ruta=${cli.ruta} nombre=${cli.nombre} />
       <${StatC} k="Saldo en sistema" v=${dinero(cli.saldo_sistema)} />
       <${StatC} k="Límite de crédito" v=${dinero(cli.limite_credito)} />
       <${StatC} k="Última compra" v=${fecha(cli.ultima_compra)} />
@@ -427,6 +428,14 @@ const SelUnidad = ({ valor, onChange }) => html`<select class="in" value=${valor
 // =====================================================================
 // Paso 7: confirmación de saldo, historial del cliente y vista de solo lectura
 // =====================================================================
+// (paso 17) razón de la llamada (tipo de gestión) con su nombre, no el código interno
+const RAZON = { atencion: 'Atención', bajo_consumo: 'Bajo consumo', cobro: 'Cobro', seguimiento: 'Seguimiento', reactivacion: 'Reactivación', otro: 'Otro' };
+let razonCat = null;
+catalogo('tipos_bloque').then((l) => { razonCat = Object.fromEntries((l || []).map((t) => [t.codigo, t.nombre])); }).catch(() => {});
+export const nombreRazon = (t) => (razonCat && razonCat[t]) || RAZON[t] || t;
+export const razonTxt = (bloques) => (bloques || []).map((b) => nombreRazon(b.tipo) + (b.detalle ? ' (' + b.detalle + ')' : '')).join(' · ');
+export const Razon = ({ bloques }) => !(bloques || []).length ? html`<span class="muted">—</span>`
+  : html`${bloques.map((b) => html`<span class="razon">${nombreRazon(b.tipo)}</span>${b.detalle ? html`<span class="small">${b.detalle} </span>` : ''}`)}`;
 const SALDO_OPC = [{ v: 'dio_saldo', l: 'Dio un saldo' }, { v: 'contado', l: 'Contado' }, { v: 'credito_cero', l: 'Crédito, saldo 0' }, { v: 'no_sabe', l: 'No sabe' }, { v: 'no_pregunto', l: 'No se preguntó' }];
 // (paso 16) lo que el cliente dice que debe: dio un saldo = ese monto; contado o crédito en 0 = $0; no sabe / no se preguntó = sin dato
 export function saldoCliente(resp, monto) {
@@ -532,7 +541,8 @@ function VistaLlamada({ ctx, d, ini, saldoRef }) {
   const actor = (cod) => { const a = d.actores.find((x) => x.codigo === cod); return a ? a.nombre || a.codigo : cod || '—'; };
   const nomBloque = (t) => (d.bloques.find((x) => x.codigo === t) || {}).nombre || t;
   const propia = ll.monitora_id === ctx.uid;
-  return html`<${Pagina} titulo=${cli.nombre} texto=${`Código ${cli.codigo} · llamada del ${fecha(ll.fecha)} ${hora(ll.inicio)} · ${ll.monitora_nombre}`}>
+  return html`<${Pagina} titulo=${html`<${TituloCli} nombre=${cli.nombre} />`} texto=${`Llamada del ${fecha(ll.fecha)} ${hora(ll.inicio)} · ${ll.monitora_nombre}`}>
+    <div class="stats"><${FichaCliente} codigo=${cli.codigo} cat=${cli.categoria} ruta=${cli.ruta} nombre=${cli.nombre} /></div>
     <${Banner} tipo=${ll.revision === 'confirmada' ? 'ok' : 'warn'}>${ll.revision === 'confirmada'
       ? html`Confirmada por <b>${ll.revisado_por_nombre}</b> el ${fecha(ll.revisado_en)}: ya no se puede editar, solo ver.`
       : propia ? 'Esta llamada no se puede editar.' : 'Esta llamada es de otra monitora: solo se puede ver.'}<//>
@@ -542,7 +552,7 @@ function VistaLlamada({ ctx, d, ini, saldoRef }) {
       <div class="dl">
         <div><div class="k">Atendió</div><div class="v">${ll.quien_atendio || '—'}${ll.tercero_nombre ? ' · ' + ll.tercero_nombre : ''}</div></div>
         <div><div class="k">Teléfono</div><div class="v mono">${ll.telefono_contacto || '—'}</div></div>
-        <div><div class="k">Gestión</div><div class="v">${ini.bloques.map((b) => nomBloque(b.tipo) + (b.detalle ? ' (' + b.detalle + ')' : '')).join(' · ') || '—'}</div></div>
+        <div><div class="k">Razón de la llamada</div><div class="v">${ini.bloques.map((b) => nomBloque(b.tipo) + (b.detalle ? ' (' + b.detalle + ')' : '')).join(' · ') || '—'}</div></div>
         <div><div class="k">Saldo</div><div class="v">${textoSaldo({ ...ll, saldo_al_llamar: saldoRef }) || '—'}</div></div>
       </div>
       ${ll.quien_atendio !== 'No contestó' && html`<div class="block">

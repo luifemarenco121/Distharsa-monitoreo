@@ -6,9 +6,9 @@
 import {
   html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Modal, ModalTexto, Estado, useCarga, accion,
   dinero, num, hora, fecha, fechaHora, duracion, etiquetaFrec
-, Combo, toast, ModalEliminar, esSupervision, useEffect, Tabs } from '../ui.js';
+, Combo, toast, ModalEliminar, esSupervision, useEffect, Tabs, ClienteTxt, TituloCli, FichaCliente } from '../ui.js';
 import { sb, q, catalogo, parametro, hoyISO } from '../supabase-client.js';
-import { Historial, textoSaldo, difSaldo, saldoCliente, MOTIVO_SALDO, etiquetaMotivo } from './llamadas.js';
+import { Historial, textoSaldo, difSaldo, saldoCliente, MOTIVO_SALDO, etiquetaMotivo, Razon, razonTxt } from './llamadas.js';
 
 const TONO = { confirmada: 'teal', devuelta: 'red', pendiente: 'amber' };
 // (paso 16) diferencia = lo que dice el cliente (contado o crédito en 0 = $0) menos el sistema al llamar
@@ -69,7 +69,7 @@ function Saldos({ ctx }) {
               const d = Number(x.saldo_diferencia);
               return html`<tr class=${x.saldo_motivo === 'posible_robo' ? 'fila-robo' : ''}>
                 <td class="mono">${fecha(x.fecha)}</td><td class="mono">${x.ruta || '—'}</td>
-                <td>${x.cliente_nombre}<div class="sub">${x.cliente}</div></td><td>${x.monitora_nombre}</td>
+                <td><${ClienteTxt} codigo=${x.cliente} nombre=${x.cliente_nombre} cat=${x.categoria} /></td><td>${x.monitora_nombre}</td>
                 <td class="mono">${dinero(x.saldo_al_llamar)}</td><td class="mono">${dinero(x.saldo_cliente)}</td>
                 <td class="mono" style="color:var(--red);font-weight:700">${d > 0 ? '+' : '−'}${dinero(Math.abs(d))}</td>
                 <td>${x.saldo_motivo ? etiquetaMotivo(x.saldo_motivo) : html`<span class="muted">sin motivo</span>`}${x.saldo_motivo_detalle ? html`<div class="sub">${x.saldo_motivo_detalle}</div>` : ''}</td>
@@ -127,13 +127,14 @@ function Llamadas({ ctx }) {
         </div>
         <${Card} titulo=${lista.length + ' llamada(s)'} flush>
           ${!lista.length ? html`<${Vacio} titulo="Nada con esos filtros" />` : html`<div class="scroll"><table>
-            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Saldo</th><th>Revisión</th><th></th></tr></thead>
+            <thead><tr><th>Hora</th><th>Monitora</th><th>Cliente</th><th>Duración</th><th>Atendió</th><th>Razón</th><th>Saldo</th><th>Revisión</th><th></th></tr></thead>
             <tbody>${lista.map((l) => {
               return html`<tr>
                 <td class="mono">${hora(l.inicio)}</td><td>${l.monitora_nombre}</td>
-                <td>${l.cliente_nombre}<div class="sub">${l.cliente} · ruta ${l.ruta || '—'}${l.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
+                <td><${ClienteTxt} codigo=${l.cliente} nombre=${l.cliente_nombre} cat=${l.categoria} /><div class="sub">ruta ${l.ruta || '—'}${l.fuera_de_cartera ? ' · fuera de cartera' : ''}</div></td>
                 <td class="mono" style=${l.duracion_seg < b.minimo ? 'color:var(--amber);font-weight:700' : ''}>${duracion(l.duracion_seg)}</td>
                 <td>${l.quien_atendio || '—'}</td>
+                <td><${Razon} bloques=${(l.datos_autorizados || {}).bloques} /></td>
                 <td>${chipSaldo(l)}</td>
                 <td><${Chip} tono=${TONO[l.revision]}>${l.revision}<//>${l.veces_devuelta ? html`<div class="sub">devuelta ${l.veces_devuelta}×</div>` : ''}</td>
                 <td><${Btn} sm variant="ghost" onClick=${() => setVer(l)}>Ver<//></td></tr>`;
@@ -170,7 +171,8 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
   }
   // texto de la llamada para pegarlo en Gemini (o donde Gloria haga el resumen)
   function textoParaCopiar() {
-    const lin = [`Cliente: ${l.cliente} · ${l.cliente_nombre}`, `Llamada del ${fechaHora(l.inicio)} · monitora ${l.monitora_nombre}`,
+    const lin = [`Cliente: ${l.cliente} · ${l.cliente_nombre} · ${l.categoria || ''} · ruta ${l.ruta || '—'}`, `Llamada del ${fechaHora(l.inicio)} · monitora ${l.monitora_nombre}`,
+      `Razón de la llamada: ${razonTxt(da.bloques) || '—'}`,
       `Atendió: ${l.quien_atendio || '—'}${l.tercero_nombre ? ' (' + l.tercero_nombre + ')' : ''}`];
     const sc = saldoCliente(l.saldo_respuesta, l.saldo_segun_cliente);
     if (sc !== null) lin.push(`Saldo: sistema ${dinero(l.saldo_al_llamar)}; el cliente dice ${dinero(sc)}${l.saldo_respuesta === 'contado' ? ' (contado)' : l.saldo_respuesta === 'credito_cero' ? ' (crédito, saldo 0)' : ''}`
@@ -195,13 +197,16 @@ function Detalle({ l, ctx, minimo, onClose, onListo }) {
     const r = await accion(() => q(sb.from('llamadas').update({ resumen_supervisora: resumen.trim() }).eq('id', l.id).select('id')), 'Resumen actualizado');
     if (r.length) onListo();
   }
-  return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${l.cliente_nombre} onClose=${onClose} ancho="1320">
+  return html`<${Modal} kicker=${l.monitora_nombre + ' · ' + fechaHora(l.inicio)} titulo=${html`<${TituloCli} nombre=${l.cliente_nombre} />`} onClose=${onClose} ancho="1320">
     <div class="verif-cols"><div class="verif-main">
+    <div class="verif-top">
+      <${FichaCliente} codigo=${l.cliente} cat=${l.categoria} ruta=${l.ruta} nombre=${l.cliente_nombre} />
+      <div class="stat"><div class="k">Razón de la llamada</div><div class="v chico"><${Razon} bloques=${da.bloques} /></div></div>
+    </div>
     <div class="dl">
       <div><div class="k">Duración</div><div class="v mono" style=${l.duracion_seg < minimo ? 'color:var(--amber)' : ''}>${duracion(l.duracion_seg)}${l.duracion_seg < minimo ? ' (corta)' : ''}</div></div>
       <div><div class="k">Atendió</div><div class="v">${l.quien_atendio || '—'}${l.tercero_nombre ? ' · ' + l.tercero_nombre : ''}</div></div>
       <div><div class="k">Teléfono</div><div class="v mono">${l.telefono_contacto || '—'}</div></div>
-      <div><div class="k">Bloques</div><div class="v">${(da.bloques || []).map((b) => b.tipo + (b.detalle ? ': ' + b.detalle : '')).join(', ') || '—'}</div></div>
       <div><div class="k">Cartera</div><div class="v">${l.fuera_de_cartera ? 'Fuera de cartera' : 'Propia'}</div></div>
       <div><div class="k">Revisión</div><div class="v"><${Chip} tono=${TONO[l.revision]}>${l.revision}<//></div></div>
       <div style="grid-column:span 2"><div class="k">Confirmación de saldo</div><div class="v">${textoSaldo(l)}</div></div>

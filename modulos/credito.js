@@ -6,7 +6,7 @@
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion, Seg,
   BuscadorCliente, SelProducto, Combo, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
-, NumIn, BotonEliminar, esSupervision } from '../ui.js';
+, NumIn, BotonEliminar, esSupervision, ClienteTxt } from '../ui.js';
 import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
@@ -131,7 +131,7 @@ function Mias({ ctx }) {
   }
   return html`<${Estado} c=${c}>${(l) => html`<${Card} titulo="Mis solicitudes de crédito" flush>
     ${!l.length ? html`<${Vacio} titulo="Sin solicitudes" />` : html`<div class="scroll"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Productos</th><th class="num">Monto</th><th>Sale</th><th>Estado</th><th>Resolución</th></tr></thead>
-      <tbody>${l.map((x) => html`<tr><td>${fecha(x.creado_en)}</td><td>${x.cliente_nombre}<div class="sub">${x.cliente}${x.tipo_credito ? ' · ' + tipoCredTxt(x.tipo_credito) : ''}</div></td><td class="small">${listaProds(x.productos_solicitados)}</td>
+      <tbody>${l.map((x) => html`<tr><td>${fecha(x.creado_en)}</td><td><${ClienteTxt} codigo=${x.cliente} nombre=${x.cliente_nombre} cat=${x.categoria} /><div class="sub">${x.tipo_credito ? tipoCredTxt(x.tipo_credito) : ''}</div></td><td class="small">${listaProds(x.productos_solicitados)}</td>
         <td class="num">${dinero(x.monto_solicitado)}</td><td>${fecha(x.fecha_salida_pedido)}</td><td><${Chip} tono=${TONO[x.estado]}>${x.estado}<//></td>
         <td>${x.estado === 'pendiente' ? html`<${BotonEliminar} tipo="sol_credito" id=${x.id} que="la solicitud de crédito" onListo=${c.recargar} />`
           : x.resuelto_por_nombre ? html`${x.estado === 'aprobada' ? dinero(x.monto_autorizado) + ' · ' : ''}${x.resuelto_por_nombre} (${x.instancia})<div class="sub">${x.observaciones || ''}</div>` : '—'}</td></tr>`)}</tbody></table></div>`}
@@ -179,8 +179,8 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
     onListo();
   }
   return html`<div class="rev"><div class="rev-head">
-    <div><div class="who">${s.cliente_nombre} · ${dinero(s.monto_solicitado)}</div>
-      <div class="meta">${s.cliente} · ruta ${s.ruta || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)} · sale el pedido <b>${fecha(s.fecha_salida_pedido)}</b></div></div>
+    <div><div class="who"><${ClienteTxt} codigo=${s.cliente} nombre=${s.cliente_nombre} cat=${s.categoria} /> · ${dinero(s.monto_solicitado)}</div>
+      <div class="meta">ruta ${s.ruta || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)} · sale el pedido <b>${fecha(s.fecha_salida_pedido)}</b></div></div>
     <div class="stack" style="align-items:flex-end">
       ${pendiente && propia && html`<div class="propia">Usted la originó: no puede resolverla</div>`}
       ${esSupervision(ctx) && html`<div><${BotonEliminar} tipo="sol_credito" id=${s.id} que=${'la solicitud de crédito de ' + s.cliente_nombre} onListo=${onListo} /></div>`}

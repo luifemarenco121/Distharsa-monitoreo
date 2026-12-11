@@ -4,7 +4,7 @@
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Estado, useCarga, accion,
   BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto, Combo, FrecIn, frecOk
-, NumIn, BotonEliminar, esSupervision } from '../ui.js';
+, NumIn, BotonEliminar, esSupervision, ClienteTxt } from '../ui.js';
 import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
 
 const PAGO = ['Contado', 'Crédito', 'Mixto', 'No dijo'];
@@ -187,8 +187,8 @@ function Seguimiento({ ctx }) {
       const s = g[0];
       const porAvisar = g.filter((i) => (i.estado === 'aprobada' || i.estado === 'rechazada') && !i.cliente_enterado_en).length;
       return html`<div class="rev"><div class="rev-head">
-          <div><div class="who">${s.cliente_nombre} ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
-            <div class="meta">${s.cliente} · enviada ${fechaHora(s.creado_en)} · ${s.forma_pago || ''}</div></div>
+          <div><div class="who"><${ClienteTxt} codigo=${s.cliente} nombre=${s.cliente_nombre} cat=${s.categoria} /> ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
+            <div class="meta">enviada ${fechaHora(s.creado_en)} · ${s.forma_pago || ''}</div></div>
           <div class="row">${porAvisar > 0 ? html`<${Btn} sm variant="gold" onClick=${() => enterado(s.solicitud_id)}>Cliente enterado (${porAvisar})<//>`
             : g.every((i) => i.cliente_enterado_en) ? html`<${Chip} tono="teal">cliente enterado<//>` : ''}
             ${g.every((i) => i.estado === 'pendiente') && html`<${BotonEliminar} tipo="sol_precio" id=${s.solicitud_id} que="la solicitud de precio" onListo=${c.recargar} />`}</div></div>
@@ -222,8 +222,8 @@ function Grupo({ g, ctx, pendientes, onListo }) {
   const s = g[0];
   const propia = s.solicitante_id === ctx.uid;
   return html`<div class="rev"><div class="rev-head">
-      <div><div class="who">${s.cliente_nombre} ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
-        <div class="meta">${s.cliente} · ${s.categoria} · lista ${s.lista_precio || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)}<br/>
+      <div><div class="who"><${ClienteTxt} codigo=${s.cliente} nombre=${s.cliente_nombre} cat=${s.categoria} /> ${s.urgente && html`<${Chip} tono="red">urgente<//>`}</div>
+        <div class="meta">lista ${s.lista_precio || '—'} · pidió <b>${s.solicitante_nombre}</b> ${fechaHora(s.creado_en)}<br/>
           Ya compró: ${s.ha_comprado || '—'} · Presta factura: ${s.prestara_factura || '—'} · Pago: ${s.forma_pago || '—'}</div></div>
       <div class="row">${propia && pendientes && html`<div class="propia">Usted la originó: no puede autorizarla</div>`}
         ${esSupervision(ctx) && html`<${BotonEliminar} tipo="sol_precio" id=${s.solicitud_id} que=${'la solicitud de precio de ' + s.cliente_nombre} onListo=${onListo} />`}</div>

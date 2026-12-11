@@ -40,6 +40,32 @@ export const Pagina = ({ titulo, texto, children }) => html`
     ${children}
   </div>`;
 
+// (paso 17) cliente siempre con código y tipo (PN/SD/TD). El "(1495)" al final del nombre
+// es el cliente relacionado (familia o segundo código), no su código: se marca aparte.
+export function partirNombre(n) {
+  const m = /^(.*?)\s*\((\d{2,6})\)\s*$/.exec(n || '');
+  return m ? { nombre: m[1], rel: m[2] } : { nombre: n || '', rel: null };
+}
+export const CliCod = ({ codigo, cat }) => html`<span class="cli-cod"><span class="mono">${codigo}</span>${cat ? html`<span class=${'cli-cat cat-' + cat}>${cat}</span>` : ''}</span>`;
+const Rel = ({ rel }) => rel ? html`<span class="cli-rel" title="Cliente relacionado (familia o segundo código)">relacionado ${rel}</span>` : '';
+/* código + tipo + nombre (para listas y tablas) */
+export const ClienteTxt = ({ codigo, nombre, cat }) => {
+  const p = partirNombre(nombre);
+  return html`<span class="cli-line"><${CliCod} codigo=${codigo} cat=${cat} /> <span class="cli-nom">${p.nombre}</span> <${Rel} rel=${p.rel} /></span>`;
+};
+/* título de página o de ventana: nombre limpio + relacionado */
+export const TituloCli = ({ nombre }) => {
+  const p = partirNombre(nombre);
+  return html`${p.nombre} <${Rel} rel=${p.rel} />`;
+};
+/* cuadro CLIENTE grande, va primero en la fila de saldo, límite, última compra */
+export const FichaCliente = ({ codigo, cat, ruta, nombre }) => {
+  const p = partirNombre(nombre);
+  return html`<div class="stat stat-cli"><div class="k">Cliente</div>
+    <div class="v"><span class="mono">${codigo}</span>${cat ? html`<span class=${'cli-cat grande cat-' + cat}>${cat}</span>` : ''}</div>
+    <div class="cli-ruta">Ruta <b class="mono">${ruta || '—'}</b>${p.rel ? html` · relacionado <b class="mono">${p.rel}</b>` : ''}</div></div>`;
+};
+
 export const Card = ({ eyebrow, titulo, acciones, flush, children }) => html`
   <section class="card">
     ${(titulo || eyebrow || acciones) && html`<header>
@@ -398,6 +424,8 @@ const tiempoRel = (v) => {
   if (s < 86400) return 'hace ' + Math.floor(s / 3600) + ' h';
   return fechaHora(v);
 };
+const TITULO_BASE = document.title.replace(/^\(\d+\+?\)\s*/, '');
+function tituloPestana(n) { document.title = (n ? '(' + (n > 99 ? '99+' : n) + ') ' : '') + TITULO_BASE; }
 export function Notificaciones({ uid }) {
   const [lista, setLista] = useState([]);
   const [abierto, setAbierto] = useState(false);
@@ -412,9 +440,11 @@ export function Notificaciones({ uid }) {
         const nuevas = l.filter((x) => !x.leida && !previas.current.has(x.id));
         if (nuevas.length === 1) toast('🔔 ' + nuevas[0].titulo, 'warn');
         else if (nuevas.length > 1) toast('🔔 Tiene ' + nuevas.length + ' notificaciones nuevas', 'warn');
+        avisoWindows(nuevas);
       }
       previas.current = ids;
       setLista(l);
+      tituloPestana(ids.size);
     } catch (e) { /* sin conexión: se reintenta en el próximo ciclo */ }
   }
   useEffect(() => {
@@ -430,6 +460,24 @@ export function Notificaciones({ uid }) {
   }, [uid]);
   const sinLeer = lista.filter((x) => !x.leida);
   const vistas = soloNuevas ? sinLeer : lista;
+  // (paso 17) aviso de Windows (abajo a la derecha) cuando la pestaña está minimizada o detrás de otra ventana
+  const [permiso, setPermiso] = useState(typeof Notification === 'undefined' ? 'no' : Notification.permission);
+  const [ocultarPedir, setOcultarPedir] = useState(() => localStorage.getItem('avisos_win_no') === '1');
+  function avisoWindows(nuevas) {
+    if (!nuevas.length || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;     // la está viendo: basta el aviso de adentro
+    const lote = nuevas.length > 3 ? [{ id: 'varias', titulo: 'Tiene ' + nuevas.length + ' notificaciones nuevas', texto: nuevas.map((n) => n.titulo).slice(0, 4).join(' · ') }] : nuevas;
+    lote.forEach((n) => {
+      try {
+        const w = new Notification(n.titulo, { body: n.texto || '', tag: 'distharsa-' + n.id, requireInteraction: n.tipo === 'saldo_robo' });
+        w.onclick = () => { window.focus(); w.close(); if (n.ruta) abrir(n); else setAbierto(true); };
+      } catch (e) { /* algunos navegadores no dejan crearla aquí */ }
+    });
+  }
+  async function pedirPermiso() {
+    try { setPermiso(await Notification.requestPermission()); } catch (e) { /* navegador viejo */ }
+  }
+  function noPedir() { localStorage.setItem('avisos_win_no', '1'); setOcultarPedir(true); }
   async function abrir(n) {
     if (!n.leida) {
       setLista((l) => l.map((x) => (x.id === n.id ? { ...x, leida: true } : x)));
@@ -442,7 +490,12 @@ export function Notificaciones({ uid }) {
     await accion(() => q(sb.from('notificaciones').update({ leida: true }).eq('usuario_id', uid).eq('leida', false).select('id')));
   }
   return html`<div class="notif">
+    ${permiso === 'default' && !ocultarPedir && !abierto && html`<div class="notif-pedir">
+      <span>¿Avisos en Windows cuando la página esté minimizada?</span>
+      <button class="btn sm primary" onClick=${pedirPermiso}>Activar</button><button class="linkbtn" onClick=${noPedir}>Ahora no</button></div>`}
     ${abierto && html`<div class="notif-panel" role="dialog" aria-label="Notificaciones">
+      ${permiso === 'default' && html`<div class="notif-win">Avisos de Windows apagados. <button class="linkbtn" onClick=${pedirPermiso}>Activar</button></div>`}
+      ${permiso === 'denied' && html`<div class="notif-win">Los avisos de Windows están bloqueados en este navegador: clic en el candado junto a la dirección → Notificaciones → Permitir, y recargue.</div>`}
       <header><b>Notificaciones</b>
         <div class="row" style="gap:6px">
           <${Seg} mini opciones=${[{ v: 'n', l: 'Sin leer' }, { v: 't', l: 'Todas' }]} valor=${soloNuevas ? 'n' : 't'} onChange=${(v) => setSoloNuevas(v !== 't')} />
