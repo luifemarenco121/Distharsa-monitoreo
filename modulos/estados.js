@@ -1,6 +1,7 @@
 // Módulo ESTADOS DE CUENTA (paso 18, Diana): libro propio factura por factura que
 // reemplaza la hoja "CONTROL DE CREDITO". Facturas de crédito (traídas del HIST),
-// abonos reportados por las monitoras (Diana los confirma), cheques por reservar
+// abonos reportados por las monitoras (efectivo: Diana; transferencia: Gloria; cheque: con
+// su número de reserva), cheques por reservar
 // y cuadre contra el saldo del sistema (SALFN de CLIENTE.DBF) en cada carga.
 // Nada se borra: se anula con motivo.
 import {
@@ -105,6 +106,7 @@ function EstadoCuenta({ ctx, cliente }) {
         <span style="flex:1"></span>
         <${Btn} variant="ghost" onClick=${() => setModal('factura')}>Agregar factura<//>
         <${Btn} variant="ghost" onClick=${() => setModal('abono')}>Registrar abono<//>
+        <${Btn} variant="ghost" onClick=${() => setModal({ teams: textoTeams(cli, facturas, abonos) })}>Copiar para Teams<//>
         <${Btn} onClick=${() => window.print()}>Imprimir<//>
       </div>
       <div class="solo-print imp-cab"><b>DISTHARSA</b> · Estado de cuenta · ${cli.codigo} ${cli.nombre} · al ${fecha(hoyISO())}</div>
@@ -132,15 +134,16 @@ function EstadoCuenta({ ctx, cliente }) {
       <//>
       <${Card} titulo="Abonos" flush>
         ${!abonos.length ? html`<${Vacio} titulo="Sin abonos" />` : html`<div class="scroll"><table>
-          <thead><tr><th>Fecha</th><th class="num">Monto</th><th>Forma</th><th>Aplicado a</th><th>Estado</th><th class="no-print">Registró</th><th class="no-print"></th></tr></thead>
+          <thead><tr><th>Fecha</th><th>Nota</th><th class="num">Monto</th><th>Forma</th><th>Aplicado a</th><th>Estado</th><th class="no-print">Registró</th><th class="no-print"></th></tr></thead>
           <tbody>${abonos.map((a) => html`<tr class=${a.estado === 'rechazado' || a.estado === 'anulado' ? 'anulada' : ''}>
-            <td class="mono">${fecha(a.fecha)}</td><td class="num mono">${dinero(a.monto)}</td>
-            <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.banco || ''} ${a.numero || ''} · ${ETQ_CHEQUE[a.cheque_estado] || ''} ${fecha(a.fecha_reserva)}</div>` : ''}</td>
+            <td class="mono">${fecha(a.fecha)}</td><td class="mono">${a.nota_numero || '—'}</td><td class="num mono">${dinero(a.monto)}<span class="no-print"><${ChipSaldo} a=${a} /></span></td>
+            <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.banco || ''} ${a.numero || ''} · ${a.reserva_numero ? 'reserva ' + a.reserva_numero : ETQ_CHEQUE[a.cheque_estado] + ' ' + fecha(a.fecha_reserva)}</div>` : ''}</td>
             <td class="mono small">${a.aplicado_a || (a.factura_texto ? 'dijo ' + a.factura_texto : '—')}${a.estado === 'confirmado' && Number(a.aplicado) < Number(a.monto) - 0.005 ? html`<div class="sub">${dinero(Number(a.monto) - Number(a.aplicado))} a favor</div>` : ''}</td>
             <td><${Chip} tono=${TONO_ABONO[a.estado]}>${ETQ_ABONO[a.estado]}<//>${a.motivo ? html`<div class="sub">${a.motivo}</div>` : ''}${a.estado === 'confirmado' && !a.aplicado_carga ? html`<div class="sub no-print">pendiente de aplicar en el sistema</div>` : ''}</td>
             <td class="no-print small">${a.registrado_por_nombre}<div class="sub">${fechaHora(a.registrado_en)}</div></td>
-            <td class="no-print"><${AccionesAbono} a=${a} onListo=${c.recargar} /></td></tr>`)}</tbody></table></div>`}
+            <td class="no-print"><${AccionesAbono} a=${a} rol=${ctx.yo && ctx.yo.rol} onListo=${c.recargar} /></td></tr>`)}</tbody></table></div>`}
       <//>
+      ${modal && modal.teams && html`<${ModalTeams} texto=${modal.teams} onClose=${() => setModal(null)} />`}
       ${modal === 'factura' && html`<${Modal} titulo="Agregar factura" onClose=${() => setModal(null)} ancho="720"><${FormFactura} cli=${cli} onListo=${listo} /><//>`}
       ${modal === 'abono' && html`<${Modal} titulo="Registrar abono" onClose=${() => setModal(null)} ancho="720"><${FormAbono} clienteCodigo=${cli.codigo} onListo=${listo} /><//>`}
       ${modal && modal.anular && html`<${ModalTexto} titulo=${'Anular factura ' + modal.anular.documento} etiqueta="Motivo de la anulación" boton="Anular" variante="danger"
@@ -149,17 +152,60 @@ function EstadoCuenta({ ctx, cliente }) {
   }}<//>`;
 }
 
-function AccionesAbono({ a, onListo }) {
+/* efectivo: confirma quien lleva estados de cuenta · transferencia: solo supervisora o gerencia ·
+   cheque: cuenta al registrar el número de reserva */
+const SUPERVISA = ['supervisora', 'gerencia'];
+export function ModalReserva({ a, onListo, onCancelar }) {
+  return html`<${ModalTexto} titulo=${'Reserva del cheque ' + (a.numero || '')} etiqueta="Número de reserva" obligatorio=${false} boton="Registrar reserva"
+    onCancelar=${onCancelar} onAceptar=${async (t) => { await accion(() => rpc('cheque_estado', { p_id: a.id, p_estado: 'reservado', p_reserva: t }), 'Cheque reservado: ya cuenta en el estado de cuenta'); onListo(); }} />`;
+}
+function AccionesAbono({ a, onListo, rol }) {
   const [m, setM] = useState(null);
   const hacer = async (acc, motivo) => { await accion(() => rpc('revisar_abono', { p_id: a.id, p_accion: acc, p_motivo: motivo || null }),
     acc === 'confirmar' ? 'Abono confirmado' : acc === 'rechazar' ? 'Abono rechazado' : 'Abono anulado'); setM(null); onListo(); };
+  const puedeTransf = SUPERVISA.includes(rol);
   return html`<div class="row" style="gap:6px;flex-wrap:nowrap">
     <${VerFoto} path=${a.foto_path} />
-    ${a.estado === 'reportado' && html`<${Btn} sm onClick=${() => hacer('confirmar')}>Confirmar<//><${Btn} sm variant="danger" onClick=${() => setM('rechazar')}>Rechazar<//>`}
+    ${a.estado === 'reportado' && a.forma === 'efectivo' && html`<${Btn} sm onClick=${() => hacer('confirmar')}>Confirmar<//>`}
+    ${a.estado === 'reportado' && a.forma === 'transferencia' && (puedeTransf
+      ? html`<${Btn} sm onClick=${() => hacer('confirmar')}>Ya está en el banco<//>`
+      : html`<span class="muted small" style="white-space:nowrap">la confirma Gloria</span>`)}
+    ${a.estado === 'reportado' && a.forma === 'cheque' && html`<${Btn} sm onClick=${() => setM('reserva')}>Registrar reserva<//>`}
+    ${a.estado === 'reportado' && html`<${Btn} sm variant="danger" onClick=${() => setM('rechazar')}>Rechazar<//>`}
     ${a.estado === 'confirmado' && html`<${Btn} sm variant="ghost" onClick=${() => setM('anular')}>Anular<//>`}
-    ${m && html`<${ModalTexto} titulo=${m === 'rechazar' ? 'Rechazar abono' : 'Anular abono'} etiqueta="Motivo (le llega a quien lo registró)" boton=${m === 'rechazar' ? 'Rechazar' : 'Anular'} variante="danger"
+    ${m === 'reserva' && html`<${ModalReserva} a=${a} onCancelar=${() => setM(null)} onListo=${() => { setM(null); onListo(); }} />`}
+    ${(m === 'rechazar' || m === 'anular') && html`<${ModalTexto} titulo=${m === 'rechazar' ? 'Rechazar abono' : 'Anular abono'} etiqueta="Motivo (le llega a quien lo registró)" boton=${m === 'rechazar' ? 'Rechazar' : 'Anular'} variante="danger"
       onCancelar=${() => setM(null)} onAceptar=${(t) => hacer(m, t)} />`}
   </div>`;
+}
+
+/* chip "revisar saldo": el saldo que dictó el motorista no cuadró con el libro al registrar */
+export const ChipSaldo = ({ a }) => a.revisar_saldo
+  ? html`<div><${Chip} tono="amber">revisar saldo<//><div class="sub">dictó ${dinero(a.saldo_dictado)} · libro ${dinero(a.saldo_esperado)}</div></div>` : '';
+
+/* texto para el grupo de créditos en Teams (mismo formato que usaban) */
+const usd = (n) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dmy = (d) => String(d).slice(0, 10).split('-').reverse().join('/');
+export function textoTeams(cli, facturas, abonos) {
+  const pend = facturas.filter((x) => x.estado === 'activa' && Number(x.saldo) > 0.005);
+  const total = pend.reduce((s, x) => s + Number(x.saldo), 0);
+  const lineas = [cli.codigo + ' Actualizado ' + dmy(hoyISO()) + ' » CON FACTURA', ''];
+  pend.forEach((x) => lineas.push(dmy(x.fecha) + '   ' + x.documento + '   ' + usd(x.saldo)));
+  lineas.push('_________________________________', 'SALDO TOTAL:   ' + usd(total));
+  const ult = abonos.filter((a) => a.estado === 'confirmado').sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))[0];
+  if (ult) lineas.push('Último abono: ' + dmy(ult.fecha) + (ult.nota_numero ? '   nota ' + ult.nota_numero : '') + '   ' + usd(ult.monto));
+  return lineas.join('\n');
+}
+function ModalTeams({ texto, onClose }) {
+  const [ok, setOk] = useState(false);
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(texto); setOk(true); toast('Copiado: péguelo en el grupo de créditos de Teams', 'ok'); }
+    catch (e) { toast('No se pudo copiar solo: seleccione el texto y cópielo con Ctrl+C', 'error'); }
+  };
+  return html`<${Modal} titulo="Estado de cuenta para Teams" onClose=${onClose} ancho="560">
+    <textarea class="in mono teams-txt" rows="16" readonly value=${texto} onFocus=${(e) => e.target.select()}></textarea>
+    <div class="row end" style="margin-top:12px"><${Btn} variant="ghost" onClick=${onClose}>Cerrar<//><${Btn} onClick=${copiar}>${ok ? 'Copiado ✓' : 'Copiar'}<//></div>
+  <//>`;
 }
 
 // ------------------------------------------------------------------ agregar factura
@@ -245,15 +291,16 @@ function AbonosPorConfirmar({ ctx, onCambio }) {
   const rec = useCarga(() => q(sb.from('v_cxc_abonos').select('*').neq('estado', 'reportado').order('revisado_en', { ascending: false, nullsFirst: false }).limit(60)), []);
   const listo = () => { c.recargar(); rec.recargar(); onCambio && onCambio(); };
   const Tabla = ({ l, revisados }) => html`<div class="scroll"><table>
-    <thead><tr><th>Cliente</th><th class="num">Monto</th><th>Forma</th><th>Fecha</th><th>Factura</th><th>${revisados ? 'Estado' : 'Registró'}</th><th></th></tr></thead>
+    <thead><tr><th>Nota</th><th>Cliente</th><th class="num">Monto</th><th>Forma</th><th>Fecha</th><th>Factura</th><th>${revisados ? 'Estado' : 'Registró'}</th><th></th></tr></thead>
     <tbody>${l.map((a) => html`<tr>
+      <td class="mono"><b>${a.nota_numero || '—'}</b></td>
       <td><${ClienteTxt} codigo=${a.cliente} nombre=${a.cliente_nombre} cat=${a.categoria} /><div class="sub">ruta ${a.ruta || '—'}${a.nota ? ' · ' + a.nota : ''}</div></td>
-      <td class="num mono"><b>${dinero(a.monto)}</b></td>
-      <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.banco || ''} ${a.numero || ''} · reserva ${fecha(a.fecha_reserva)}</div>` : a.numero ? html`<div class="sub">${a.numero}</div>` : ''}</td>
+      <td class="num mono"><b>${dinero(a.monto)}</b><${ChipSaldo} a=${a} /></td>
+      <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.banco || ''} ${a.numero || ''} · ${a.reserva_numero ? 'reserva ' + a.reserva_numero : 'reservar ' + fecha(a.fecha_reserva)}</div>` : a.numero ? html`<div class="sub">${a.numero}</div>` : ''}</td>
       <td class="mono">${fecha(a.fecha)}</td>
       <td class="mono small">${a.factura_doc || a.factura_texto || '—'}</td>
       <td>${revisados ? html`<${Chip} tono=${TONO_ABONO[a.estado]}>${ETQ_ABONO[a.estado]}<//><div class="sub">${a.revisado_por_nombre || ''} ${a.motivo || ''}</div>` : html`${a.registrado_por_nombre}<div class="sub">${fechaHora(a.registrado_en)}</div>`}</td>
-      <td><${AccionesAbono} a=${a} onListo=${listo} /></td></tr>`)}</tbody></table></div>`;
+      <td><${AccionesAbono} a=${a} rol=${ctx.yo && ctx.yo.rol} onListo=${listo} /></td></tr>`)}</tbody></table></div>`;
   return html`<${Estado} c=${c}>${(l) => html`<${Card} titulo=${l.length + ' abono(s) por confirmar'} flush>
       ${!l.length ? html`<${Vacio} titulo="Nada por confirmar" texto="Cuando una monitora registre un abono, aparece aquí y le llega un aviso." />` : html`<${Tabla} l=${l} />`}
     <//>`}<//>
@@ -264,17 +311,19 @@ function AbonosPorConfirmar({ ctx, onCambio }) {
 function Cheques({ ctx }) {
   const hoy = hoyISO();
   const c = useCarga(() => q(sb.from('v_cxc_abonos').select('*').eq('forma', 'cheque').order('fecha_reserva').limit(500)), []);
-  const marcar = async (a, e) => { await accion(() => rpc('cheque_estado', { p_id: a.id, p_estado: e }), e === 'reservado' ? 'Cheque reservado' : 'Cheque marcado como rebotado: el abono queda anulado'); c.recargar(); };
+  const [res, setRes] = useState(null);
+  const marcar = async (a, e) => { await accion(() => rpc('cheque_estado', { p_id: a.id, p_estado: e }), 'Cheque marcado como rebotado: el abono queda anulado'); c.recargar(); };
   return html`<${Estado} c=${c}>${(l) => {
     const por = l.filter((a) => a.cheque_estado === 'por_reservar' && a.estado !== 'rechazado' && a.estado !== 'anulado');
     const otros = l.filter((a) => !por.includes(a)).sort((a, b) => String(b.fecha_reserva).localeCompare(String(a.fecha_reserva))).slice(0, 80);
     const fila = (a, acciones) => html`<tr class=${acciones && a.fecha_reserva <= hoy ? 'fila-hoy' : ''}>
       <td class="mono"><b>${fecha(a.fecha_reserva)}</b>${acciones && a.fecha_reserva < hoy ? html`<div class="sub" style="color:var(--red)">atrasado</div>` : acciones && a.fecha_reserva === hoy ? html`<div class="sub">hoy</div>` : ''}</td>
       <td><${ClienteTxt} codigo=${a.cliente} nombre=${a.cliente_nombre} cat=${a.categoria} /></td>
-      <td class="num mono">${dinero(a.monto)}</td><td>${a.banco || '—'}<div class="sub mono">${a.numero || ''}</div></td>
+      <td class="num mono">${dinero(a.monto)}</td><td>${a.banco || '—'}<div class="sub mono">${a.numero || ''}${a.reserva_numero ? ' · reserva ' + a.reserva_numero : ''}</div></td>
       <td><${Chip} tono=${TONO_ABONO[a.estado]}>${ETQ_ABONO[a.estado]}<//> ${!acciones ? html`<${Chip} tono=${a.cheque_estado === 'rebotado' ? 'red' : 'teal'}>${ETQ_CHEQUE[a.cheque_estado]}<//>` : ''}</td>
-      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><${VerFoto} path=${a.foto_path} />${acciones && html`<${Btn} sm onClick=${() => marcar(a, 'reservado')}>Reservado<//><${Btn} sm variant="danger" onClick=${() => marcar(a, 'rebotado')}>Rebotó<//>`}</div></td></tr>`;
-    return html`<${Card} titulo=${por.length + ' cheque(s) por reservar'} flush>
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap"><${VerFoto} path=${a.foto_path} />${acciones && html`<${Btn} sm onClick=${() => setRes(a)}>Registrar reserva<//><${Btn} sm variant="danger" onClick=${() => marcar(a, 'rebotado')}>Rebotó<//>`}</div></td></tr>`;
+    return html`${res && html`<${ModalReserva} a=${res} onCancelar=${() => setRes(null)} onListo=${() => { setRes(null); c.recargar(); }} />`}
+      <${Card} titulo=${por.length + ' cheque(s) por reservar'} flush>
         ${!por.length ? html`<${Vacio} titulo="No hay cheques por reservar" />` : html`<div class="scroll"><table>
           <thead><tr><th>Reservar</th><th>Cliente</th><th class="num">Monto</th><th>Banco / número</th><th>Abono</th><th></th></tr></thead>
           <tbody>${por.map((a) => fila(a, true))}</tbody></table></div>`}

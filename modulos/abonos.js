@@ -1,7 +1,8 @@
-// Módulo ABONOS (paso 18): la monitora registra el abono que le pasa el motorista.
-// Cliente obligatorio; factura si el cliente la dijo; forma de pago; foto del
-// comprobante (transferencia) o del cheque, con su fecha de reserva.
-// El abono cuenta en el estado de cuenta cuando Diana lo confirma.
+// Módulo ABONOS (pasos 18 y 19): la monitora registra el abono que le dicta el motorista.
+// Cliente, número de la nota de abono, factura a la que va (obligatoria), monto, forma de pago
+// y el saldo que dictó el motorista (se compara al momento con el libro). Foto del comprobante
+// (transferencia) o del cheque. Cuenta en el estado de cuenta cuando: efectivo → Diana lo
+// confirma; transferencia → Gloria la confirma; cheque → se registra su número de reserva.
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg, Modal, Estado, useCarga, accion,
   BuscadorCliente, NumIn, Combo, dinero, fecha, fechaHora, ClienteTxt, toast
@@ -16,7 +17,7 @@ export const ETQ_CHEQUE = { por_reservar: 'por reservar', reservado: 'reservado'
 
 export default function Abonos({ ctx }) {
   const tab = ctx.params.tab === 'mios' ? 'mios' : 'nuevo';
-  return html`<${Pagina} titulo="Abonos" texto="Registre el abono que le reporta el motorista. Diana lo confirma y queda en el estado de cuenta del cliente.">
+  return html`<${Pagina} titulo="Abonos" texto="Registre la nota de abono que le dicta el motorista. Efectivo: lo confirma Diana · transferencia: la confirma Gloria · cheque: cuenta cuando se reserva.">
     <${Tabs} valor=${tab} onChange=${(t) => ctx.navegar('abonos', t === 'mios' ? { tab: t } : {})}
       opciones=${[{ id: 'nuevo', label: 'Registrar abono' }, { id: 'mios', label: 'Mis abonos' }]} />
     ${tab === 'nuevo'
@@ -56,8 +57,9 @@ export function VerFoto({ path: p }) {
 export function FormAbono({ clienteCodigo, onListo }) {
   const hoy = hoyISO();
   const [cli, setCli] = useState(null);
-  const [pend, setPend] = useState([]);
-  const [f, setF] = useState({ monto: null, forma: '', fecha: hoy, factura: '', factura_texto: '', banco: '', numero: '', reserva: 'hoy', fecha_reserva: hoy, nota: '' });
+  const [pend, setPend] = useState(null);
+  const [base, setBase] = useState(null);   // saldo del libro menos lo reportado sin confirmar
+  const [f, setF] = useState({ nota_numero: '', monto: null, saldo_dictado: null, forma: '', fecha: hoy, factura: '', factura_texto: '', banco: '', numero: '', reserva: 'hoy', fecha_reserva: hoy, nota: '' });
   const [foto, setFoto] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
@@ -66,19 +68,30 @@ export function FormAbono({ clienteCodigo, onListo }) {
     q(sb.from('clientes').select('codigo, nombre, categoria, ruta, saldo_sistema').eq('codigo', clienteCodigo).maybeSingle()).then((c) => c && setCli(c)).catch(() => {});
   }, [clienteCodigo]);
   useEffect(() => {
-    setPend([]);
+    setPend(null); setF((x) => ({ ...x, factura: '', factura_texto: '' }));
     if (!cli) return;
     rpc('facturas_pendientes', { p_cliente: cli.codigo }).then((l) => setPend(l || [])).catch(() => setPend([]));
+    setBase(null); rpc('saldo_para_abono', { p_cliente: cli.codigo }).then((v) => setBase(Number(v))).catch(() => setBase(null));
   }, [cli && cli.codigo]);
 
+  const hayPend = !!(pend && pend.length);
+  const libro = hayPend ? Math.round(pend.reduce((a, x) => a + Number(x.saldo), 0) * 100) / 100 : 0;
+  const porConf = base != null ? Math.round((libro - base) * 100) / 100 : 0;
+  const despues = Math.round(((base != null ? base : libro) - (f.monto || 0)) * 100) / 100;
+  const elegida = hayPend && pend.find((x) => String(x.id) === f.factura);
+  const sobra = elegida && f.monto > Number(elegida.saldo) ? Math.round((f.monto - Number(elegida.saldo)) * 100) / 100 : 0;
+  const noCuadra = f.saldo_dictado != null && hayPend && Math.abs(f.saldo_dictado - despues) > 0.01;
   const faltas = [];
   if (!cli) faltas.push('Elija el cliente que da el abono');
+  if (!f.nota_numero.trim()) faltas.push('Número de la nota de abono');
+  if (cli && pend && hayPend && !f.factura) faltas.push('Escoja a qué factura va');
+  if (cli && pend && !hayPend && !f.factura_texto.trim()) faltas.push('Número de la factura que abona');
   if (!f.monto || f.monto <= 0) faltas.push('Escriba el monto');
+  if (f.saldo_dictado == null) faltas.push('Saldo que dictó el motorista');
   if (!f.forma) faltas.push('Elija la forma de pago');
   if (f.forma === 'cheque' && !f.numero.trim()) faltas.push('Número del cheque');
   if (f.forma === 'cheque' && f.reserva === 'posfechado' && !(f.fecha_reserva > hoy)) faltas.push('Fecha del cheque posfechado (después de hoy)');
   if ((f.forma === 'transferencia' || f.forma === 'cheque') && !foto) faltas.push(f.forma === 'cheque' ? 'Foto del cheque' : 'Foto del comprobante');
-  if (f.factura === 'otra' && !f.factura_texto.trim()) faltas.push('Número de la factura que dijo el cliente');
 
   async function guardar() {
     setOcupado(true);
@@ -95,11 +108,14 @@ export function FormAbono({ clienteCodigo, onListo }) {
     try {
       await accion(() => rpc('registrar_abono', { p: {
         id, cliente: cli.codigo, monto: f.monto, forma: f.forma, fecha: f.fecha,
-        factura_id: f.factura && f.factura !== 'otra' ? Number(f.factura) : null,
-        factura_texto: f.factura === 'otra' ? f.factura_texto : null,
+        nota_numero: f.nota_numero.trim(), saldo_dictado: f.saldo_dictado,
+        factura_id: hayPend ? Number(f.factura) : null,
+        factura_texto: hayPend ? null : f.factura_texto,
         banco: f.forma === 'cheque' ? f.banco : null, numero: f.forma !== 'efectivo' ? f.numero : null,
         fecha_reserva: f.forma === 'cheque' ? (f.reserva === 'hoy' ? hoy : f.fecha_reserva) : null,
-        foto_path: fotoPath, nota: f.nota } }), 'Abono registrado: Diana lo confirma');
+        foto_path: fotoPath, nota: f.nota } }),
+        f.forma === 'transferencia' ? 'Abono registrado: Gloria confirma la transferencia'
+          : f.forma === 'cheque' ? 'Abono registrado: cuenta cuando se registre la reserva del cheque' : 'Abono registrado: Diana lo confirma');
       onListo && onListo();
     } catch (e) { setOcupado(false); }
   }
@@ -111,16 +127,30 @@ export function FormAbono({ clienteCodigo, onListo }) {
         : html`<${BuscadorCliente} onElegir=${setCli} />`}
     <//>
     <div class="grid">
-      <${Campo} label="Monto ($)" req><${NumIn} cls=${'in mono' + (!f.monto ? ' bad' : '')} valor=${f.monto ?? ''} onNum=${set('monto')} /><//>
+      <${Campo} label="Número de nota de abono" req><input class=${'in mono' + (!f.nota_numero.trim() ? ' bad' : '')} placeholder="Correlativo del talonario" value=${f.nota_numero} onInput=${(e) => set('nota_numero')(e.target.value)} /><//>
       <${Campo} label="Fecha en que pagó"><input class="in" type="date" max=${hoy} value=${f.fecha} onChange=${(e) => set('fecha')(e.target.value)} /><//>
     </div>
+    ${cli && pend && (hayPend
+      ? html`<${Campo} label="¿A qué factura va?" req>
+          <${Combo} valor=${f.factura} label="Factura" bad=${!f.factura} onChange=${set('factura')} placeholder="Escoja la factura"
+            opciones=${pend.map((x) => ({ v: String(x.id), t: x.documento + ' · ' + fecha(x.fecha), sub: 'saldo ' + dinero(x.saldo) + (x.dias_vencida > 0 ? ' · vencida ' + x.dias_vencida + ' días' : '') }))} />
+          ${sobra > 0 && html`<div class="hint">El abono es mayor que el saldo de esa factura: lo que sobra (${dinero(sobra)}) se aplica a la factura más vieja.</div>`}
+        <//>`
+      : html`<${Campo} label="Número de factura que abona" req>
+          <input class=${'in mono' + (!f.factura_texto.trim() ? ' bad' : '')} value=${f.factura_texto} onInput=${(e) => set('factura_texto')(e.target.value)} />
+          <div class="hint">Este cliente no tiene facturas pendientes en el estado de cuenta: Diana la revisa.</div>
+        <//>`)}
+    <div class="grid">
+      <${Campo} label="Monto ($)" req><${NumIn} cls=${'in mono' + (!f.monto ? ' bad' : '')} valor=${f.monto ?? ''} onNum=${set('monto')} /><//>
+      <${Campo} label="Saldo que dictó el motorista ($)" req><${NumIn} cls=${'in mono' + (f.saldo_dictado == null ? ' bad' : '')} valor=${f.saldo_dictado ?? ''} onNum=${set('saldo_dictado')} /><//>
+    </div>
+    ${hayPend && html`<div class=${'saldo-cmp' + (noCuadra ? ' mal' : f.saldo_dictado != null ? ' bien' : '')}>
+      Saldo en el estado de cuenta ${dinero(libro)}${porConf > 0.005 ? html` · menos ${dinero(porConf)} en abonos por confirmar` : ''} · después de este abono <b>${dinero(despues)}</b>
+      ${f.saldo_dictado != null && (noCuadra
+        ? html`<div><b>No cuadra</b> con lo que dictó el motorista (${dinero(f.saldo_dictado)}, diferencia ${dinero(f.saldo_dictado - despues)}). Se puede registrar: queda marcado para revisar.</div>`
+        : html`<div>Cuadra con lo que dictó el motorista.</div>`)}
+    </div>`}
     <${Campo} label="Forma de pago" req><${Seg} opciones=${FORMAS} valor=${f.forma} mal=${!f.forma} onChange=${set('forma')} /><//>
-    ${cli && html`<${Campo} label="¿A qué factura? (si el cliente la dijo)">
-      <${Combo} valor=${f.factura} label="Factura" onChange=${set('factura')} placeholder="Sin indicar: se aplica a la más vieja"
-        opciones=${[{ v: '', t: 'Sin indicar (la más vieja primero)' }].concat(pend.map((x) => ({ v: String(x.id), t: x.documento + ' · ' + fecha(x.fecha), sub: 'saldo ' + dinero(x.saldo) })),
-          [{ v: 'otra', t: 'Otra que no aparece aquí' }])} />
-      ${f.factura === 'otra' && html`<input class=${'in' + (!f.factura_texto.trim() ? ' bad' : '')} style="margin-top:6px" placeholder="Número de factura" value=${f.factura_texto} onInput=${(e) => set('factura_texto')(e.target.value)} />`}
-    <//>`}
     ${f.forma === 'transferencia' && html`<${Campo} label="Número de transferencia (si lo trae)"><input class="in" value=${f.numero} onInput=${(e) => set('numero')(e.target.value)} /><//>`}
     ${f.forma === 'cheque' && html`<div class="grid">
       <${Campo} label="Banco"><input class="in" value=${f.banco} onInput=${(e) => set('banco')(e.target.value)} /><//>
@@ -144,12 +174,14 @@ function MisAbonos({ ctx }) {
   const c = useCarga(() => q(sb.from('v_cxc_abonos').select('*').eq('registrado_por', ctx.uid).order('registrado_en', { ascending: false }).limit(200)), []);
   return html`<${Estado} c=${c}>${(l) => html`<${Card} titulo="Mis abonos" flush>
     ${!l.length ? html`<${Vacio} titulo="Todavía no ha registrado abonos" />` : html`<div class="scroll"><table>
-      <thead><tr><th>Registrado</th><th>Cliente</th><th class="num">Monto</th><th>Forma</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>Registrado</th><th>Nota</th><th>Cliente</th><th>Factura</th><th class="num">Monto</th><th>Forma</th><th>Estado</th><th></th></tr></thead>
       <tbody>${l.map((a) => html`<tr>
         <td class="mono">${fechaHora(a.registrado_en)}</td>
+        <td class="mono">${a.nota_numero || '—'}</td>
         <td><${ClienteTxt} codigo=${a.cliente} nombre=${a.cliente_nombre} cat=${a.categoria} /></td>
-        <td class="num mono">${dinero(a.monto)}</td>
-        <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.numero || ''} · reserva ${fecha(a.fecha_reserva)}</div>` : ''}</td>
+        <td class="mono">${a.factura_doc || a.factura_texto || '—'}</td>
+        <td class="num mono">${dinero(a.monto)}${a.revisar_saldo ? html`<div><${Chip} tono="amber">revisar saldo<//></div>` : ''}</td>
+        <td>${etiquetaForma(a.forma)}${a.forma === 'cheque' ? html`<div class="sub">${a.numero || ''} · ${a.reserva_numero ? 'reserva ' + a.reserva_numero : 'reservar ' + fecha(a.fecha_reserva)}</div>` : ''}</td>
         <td><${Chip} tono=${TONO_ABONO[a.estado]}>${ETQ_ABONO[a.estado]}<//>${a.motivo ? html`<div class="sub">${a.motivo}</div>` : ''}</td>
         <td><${VerFoto} path=${a.foto_path} /></td></tr>`)}</tbody></table></div>`}
   <//>`}<//>`;

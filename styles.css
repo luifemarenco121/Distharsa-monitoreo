@@ -538,3 +538,9 @@ tfoot td{border-top:2px solid var(--line);padding-top:10px}
   .stat-cli{border-width:1px}
 }
 td .btn.sm{white-space:nowrap}
+
+/* Paso 19: abonos según el proceso de la oficina */
+.saldo-cmp { margin: 2px 0 12px; padding: 10px 12px; border-radius: 8px; background: #EEF2F6; font-size: 13.5px; line-height: 1.5; }
+.saldo-cmp.bien { background: #E6F2F0; border-left: 3px solid var(--teal, #2A8C82); }
+.saldo-cmp.mal { background: #FDF3E1; border-left: 3px solid var(--gold, #C08A3E); }
+.teams-txt { font-size: 13px; line-height: 1.45; white-space: pre; resize: vertical; }
