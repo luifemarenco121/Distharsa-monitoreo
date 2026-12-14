@@ -157,7 +157,8 @@ function resumenCarga(x) {
   const d = x.detalle || {};
   if (x.tipo === 'clientes') return `${num(x.filas_total, 0)} filas: ${num(x.nuevos, 0)} nuevos · ${num(x.actualizados, 0)} actualizados · ${num(x.sin_cambio, 0)} sin cambio · ${num(x.omitidos, 0)} omitidos`;
   if (x.tipo === 'hist' || x.tipo === 'histold') return `${num(x.filas_total, 0)} líneas, ventas del ${fechaCorta(d.desde)} al ${fechaCorta(d.hasta)} · ${num(d.clientes, 0)} clientes con compra`
-    + (d.sin_cliente ? ` · ${d.sin_cliente} códigos no están en el padrón` : '') + ((d.sin_producto || []).length ? ` · artículos que no están en el catálogo: ${d.sin_producto.join(', ')}` : '');
+    + (d.sin_cliente ? ` · ${d.sin_cliente} códigos no están en el padrón` : '') + ((d.sin_producto || []).length ? ` · artículos que no están en el catálogo: ${d.sin_producto.join(', ')}` : '')
+    + (d.facturas_archivadas != null ? ` · ${num(d.facturas_archivadas, 0)} facturas al archivo de estados de cuenta` : '');
   if (x.tipo === 'articulos') return `${num(x.filas_total, 0)} artículos: ${num(x.nuevos, 0)} agregados · ${num(x.sin_cambio, 0)} ya estaban` + (x.omitidos ? ` · ${x.omitidos} sin línea conocida` : '');
   return x.archivo;
 }
@@ -180,7 +181,16 @@ export function lineasVentas(filas) {
   const ultima = new Map();
   todas.forEach((l) => { if (!ultima.has(l.cliente) || l.fecha > ultima.get(l.cliente)) ultima.set(l.cliente, l.fecha); });
   const lineas = todas.filter((l) => l.fecha >= restarDias(ultima.get(l.cliente), 27));
-  return { lineas, total: todas.length, desde: fechas[0], hasta: fechas[fechas.length - 1], clientes: ultima.size };
+  // archivo de facturas (estados de cuenta): TODAS las del archivo, agrupadas
+  const porFac = new Map();
+  todas.forEach((l) => {
+    if (!l.factura) return;
+    const k = l.cliente + '|' + l.factura + '|' + l.fecha;
+    const f = porFac.get(k) || { cliente: l.cliente, factura: l.factura, fecha: l.fecha, total: 0, lineas: 0 };
+    f.total += l.cantidad * l.precio; f.lineas += 1; porFac.set(k, f);
+  });
+  const facturas = [...porFac.values()].map((f) => ({ ...f, total: Math.round(f.total * 100) / 100 }));
+  return { lineas, facturas, total: todas.length, desde: fechas[0], hasta: fechas[fechas.length - 1], clientes: ultima.size };
 }
 
 /* Lectura de cada archivo → vista previa { tipo, nombre, ... } */
@@ -215,6 +225,22 @@ async function leerArchivo(tipo, f) {
   return { tipo, nombre: f.name, ...v };
 }
 
+/* Facturas completas → archivo de estados de cuenta, en partes de 2,000 */
+async function archivarFacturas(carga, p) {
+  const PARTE = 2000, fs = p.facturas || [];
+  let n = 0;
+  try {
+    for (let i = 0, parte = 1; i < Math.max(fs.length, 1); i += PARTE, parte++) {
+      const r = await rpc('archivar_facturas', { p_carga: carga, p_desde: p.desde, p_hasta: p.hasta, p_parte: parte, p_facturas: fs.slice(i, i + PARTE) });
+      n = r.facturas_archivadas;
+    }
+    return n;
+  } catch (e) {
+    await accion(() => Promise.reject(new Error('Las ventas sí se cargaron, pero el archivo de facturas no: vuelva a subir el archivo. (' + (e.message || e) + ')'))).catch(() => {});
+    return null;
+  }
+}
+
 function CuadrosDBF() {
   const [n, setN] = useState(0);
   const [prev, setPrev] = useState(null);
@@ -235,7 +261,10 @@ function CuadrosDBF() {
       let r;
       if (p.tipo === 'clientes') r = await accion(() => rpc('cargar_clientes', { p_archivo: p.nombre, p_filas: p.datos }), 'CLIENTE.DBF cargado');
       else if (p.tipo === 'articulos') r = await accion(() => rpc('cargar_articulos', { p_archivo: p.nombre, p_filas: p.filas }), 'INV08.DBF cargado');
-      else r = await accion(() => rpc('cargar_ventas', { p_tipo: p.tipo.toUpperCase(), p_archivo: p.nombre, p_desde: p.desde, p_hasta: p.hasta, p_lineas: p.total, p_filas: p.lineas }), p.tipo === 'hist' ? 'HIST.DBF cargado' : 'HISTOLD.DBF cargado');
+      else {
+        r = await accion(() => rpc('cargar_ventas', { p_tipo: p.tipo.toUpperCase(), p_archivo: p.nombre, p_desde: p.desde, p_hasta: p.hasta, p_lineas: p.total, p_filas: p.lineas }), p.tipo === 'hist' ? 'HIST.DBF cargado' : 'HISTOLD.DBF cargado');
+        r = { ...r, facturas_archivadas: await archivarFacturas(r.carga_id, p) };
+      }
       setRes({ tipo: p.tipo, r }); setPrev(null); setN((x) => x + 1);
     } catch (e) { /* aviso ya mostrado */ }
     setOcupado(false);
@@ -259,6 +288,7 @@ function CuadrosDBF() {
         <div><div class="k">Ventas</div><div class="v mono">${num(prev.total, 0)} líneas · ${fechaCorta(prev.desde)} al ${fechaCorta(prev.hasta)}</div></div>
         <div><div class="k">Clientes con compra</div><div class="v mono">${num(prev.clientes, 0)}</div></div>
         <div><div class="k">Se guardan</div><div class="v mono">${num(prev.lineas.length, 0)} líneas (4 semanas por cliente)</div></div>
+        <div><div class="k">Archivo de facturas</div><div class="v mono">${num((prev.facturas || []).length, 0)} facturas (todo el archivo)</div></div>
       </div><div class="hint">Reemplaza todo lo guardado del ${fechaCorta(prev.desde)} al ${fechaCorta(prev.hasta)}. Precios con IVA: factura con "-" ya lo trae; sin guion se multiplica por 1.13.</div>`}
       ${prev.tipo === 'articulos' && html`<div class="dl"><div><div class="k">Artículos en el archivo</div><div class="v mono">${num(prev.filas.length, 0)}</div></div></div>
         <div class="hint">Solo se agregan los que falten; los que ya están no cambian (sus nombres se editan en Catálogos).</div>`}
