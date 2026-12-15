@@ -3,8 +3,9 @@
 // acciones con motivo (empleados).
 // Paso 7: la supervisora (módulo empleados) ve los reportes de las monitoras, los
 // corrige o los rechaza con motivo; a la monitora le llega la notificación.
-import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Modal, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo, BotonEliminar, esSupervision } from '../ui.js';
-import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
+// Paso 20: botón "Exportar a Excel" del mes (solo vigentes) para las bonificaciones.
+import { html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Modal, ModalTexto, Estado, useCarga, accion, fecha, fechaHora, BuscadorLista, HoraIn, Combo, BotonEliminar, esSupervision, descargarExcel } from '../ui.js';
+import { sb, q, rpc, todas, catalogo, hoyISO } from '../supabase-client.js';
 
 export default function Personal({ ctx, vista }) {
   return vista === 'empleados' ? html`<${Empleados} ctx=${ctx} />` : html`<${Reportar} ctx=${ctx} />`;
@@ -27,7 +28,7 @@ function Reportar({ ctx }) {
   return html`<${Pagina} titulo="Reporte de personal" texto="El número de acción lo asigna el servidor, sin huecos.">
     ${revisa && html`<${Tabs} valor=${tab} onChange=${(t) => ctx.navegar('personal', { tab: t })} opciones=${[
       { id: 'nuevo', label: 'Nuevo reporte' }, { id: 'todos', label: 'Reportes de las monitoras' }]} />`}
-    ${tab === 'todos' ? html`<${Revisar} ctx=${ctx} titulo="Reportes de las monitoras" />` : html`
+    ${tab === 'todos' ? html`<${ExportarMes} /><${Revisar} ctx=${ctx} titulo="Reportes de las monitoras" />` : html`
     <${Estado} c=${base}>${({ empleados, tipos }) => {
       const t = tipos.find((x) => x.codigo === f.tipo);
       const faltas = [];
@@ -75,6 +76,60 @@ function TablaAcciones({ l, onAnular, onEditar, puedeEliminar, onEliminado }) {
         : html`${onEditar && html`<${Btn} sm variant="ghost" onClick=${() => onEditar(a)}>Editar<//>`}
           ${onAnular && html`<${Btn} sm variant="danger" onClick=${() => onAnular(a)}>Rechazar<//>`}`}
           ${puedeEliminar && puedeEliminar(a) && html`<${BotonEliminar} tipo="accion" id=${a.id} que=${'el reporte N° ' + a.numero} onListo=${onEliminado} />`}</div></td></tr>`)}</tbody></table></div>`;
+}
+
+/* Paso 20: Excel del mes para bonificaciones. Solo reportes vigentes (no rechazados), solo
+   empleados que tuvieron alguno. Hoja Resumen (cantidad por empleado y por tipo) y hoja Detalle.
+   No borra nada; queda registrado quién exportó. */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreMes = (m) => MESES[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4);
+const finMes = (m) => { const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0); return m + '-' + String(d.getDate()).padStart(2, '0'); };
+export function filasExcelPersonal(l) {
+  const vig = l.filter((a) => !a.anulada).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || a.numero - b.numero);
+  const tipos = [...new Set(vig.map((a) => a.tipo_nombre))].sort();
+  const porEmp = new Map();
+  vig.forEach((a) => {
+    const e = porEmp.get(a.empleado_id) || { Empleado: a.empleado_nombre, Área: a.area || '', 'Total de reportes': 0, c: {} };
+    e['Total de reportes'] += 1; e.c[a.tipo_nombre] = (e.c[a.tipo_nombre] || 0) + 1; porEmp.set(a.empleado_id, e);
+  });
+  const resumen = [...porEmp.values()]
+    .sort((a, b) => b['Total de reportes'] - a['Total de reportes'] || a.Empleado.localeCompare(b.Empleado))
+    .map(({ c, ...e }) => {
+      const fila = { ...e, Reportes: Object.entries(c).sort((x, y) => y[1] - x[1]).map(([t, n]) => t + ' (' + n + ')').join(', ') };
+      tipos.forEach((t) => { fila[t] = c[t] || 0; });
+      return fila;
+    });
+  const detalle = vig.map((a) => ({
+    'N°': a.numero, Fecha: fecha(a.fecha), Hora: horaTxt(a.hora), Empleado: a.empleado_nombre, Área: a.area || '', Tipo: a.tipo_nombre,
+    Detalle: a.detalle || '', Reportó: a.reportado_por_nombre, 'Corregido por': a.editado_por_nombre || ''
+  }));
+  return { resumen, detalle, n: vig.length };
+}
+function ExportarMes() {
+  const [mes, setMes] = useState(hoyISO().slice(0, 7));
+  const [ocupado, setOcupado] = useState(false);
+  const [res, setRes] = useState(null);
+  const hist = useCarga(() => q(sb.from('v_exportaciones').select('*').eq('tipo', 'personal_mes').order('exportado_en', { ascending: false }).limit(5)), []);
+  async function exportar() {
+    setOcupado(true); setRes(null);
+    try {
+      const l = await todas(() => sb.from('v_acciones_personal').select('*').gte('fecha', mes + '-01').lte('fecha', finMes(mes)).eq('anulada', false).order('fecha').order('numero'));
+      const { resumen, detalle, n } = filasExcelPersonal(l);
+      await descargarExcel('Reportes_personal_' + mes + '.xlsx', { Resumen: resumen, Detalle: detalle });
+      await rpc('registrar_exportacion', { p_tipo: 'personal_mes', p_parametros: { mes }, p_filas: n }).catch(() => {});
+      setRes({ n, emp: resumen.length }); hist.recargar();
+    } catch (e) { accion(() => Promise.reject(e)).catch(() => {}); }
+    setOcupado(false);
+  }
+  return html`<${Card} titulo="Excel del mes (para bonificaciones)">
+    <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <${Campo} label="Mes"><input class="in" type="month" max=${hoyISO().slice(0, 7)} value=${mes} onChange=${(e) => e.target.value && setMes(e.target.value)} /><//>
+      <${Btn} disabled=${ocupado} onClick=${exportar}>${ocupado ? 'Armando…' : 'Exportar a Excel'}<//>
+      <span class="muted small" style="flex:1;min-width:240px">Solo reportes vigentes (los rechazados no salen) y solo los empleados que tuvieron alguno. Hoja Resumen y hoja Detalle. No se borra nada.</span>
+    </div>
+    ${res && html`<${Banner} tipo="ok" onClose=${() => setRes(null)}>${nombreMes(mes)}: ${res.n} reporte(s) de ${res.emp} empleado(s) en el Excel.<//>`}
+    <${Estado} c=${hist}>${(l) => l.length ? html`<div class="hint" style="margin-top:8px">Últimas exportaciones: ${l.map((x) => nombreMes(x.parametros.mes) + ' por ' + x.exportado_por_nombre + ' el ' + fechaHora(x.exportado_en) + ' (' + x.filas + ')').join(' · ')}</div>` : ''}<//>
+  <//>`;
 }
 
 /* Supervisora: ver, corregir y rechazar reportes (de las monitoras y propios) */

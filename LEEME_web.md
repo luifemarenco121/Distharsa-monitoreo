@@ -201,6 +201,36 @@ SQL a pegar: `14_parche_sin_bot_catalogos.sql` (después de 11 y 12).
 - En la llamada: tarjeta "Facturas de crédito pendientes" con las vencidas en rojo y botón "Registrar abono".
 - Archivos: app.js, styles.css, modulos/llamadas.js y NUEVOS modulos/abonos.js, modulos/estados.js. md5 en md5_web_paso18.txt.
 
+## Paso 18b: archivo completo de facturas
+
+- SQL: `27_archivo_facturas.sql` (quita el trigger sobre ventas_hist del 26 y agrega `archivar_facturas`). Verificación: trigger_viejo=0, funcion=1.
+- Al subir HIST o HISTOLD, la pantalla manda además TODAS las facturas del archivo (cliente, número, fecha, total con IVA) al archivo de estados de cuenta, en partes de 2,000. El resumen de la carga dice cuántas facturas archivó. ventas_hist sigue guardando solo 4 semanas por cliente.
+- Después de subir: Gloria vuelve a subir HISTOLD y HIST una vez.
+- Archivo: modulos/cargas.js. md5 en md5_web_paso18b.txt.
+
+## Paso 18c: cuadre solo con copias nuevas y carga inicial
+
+- SQL: `29_parche_cuadre_cambios.sql` (el cuadre y el aviso de 3 cargas seguidas ignoran una subida de CLIENTE.DBF sin clientes nuevos ni cambiados). Verificación: revisa_copia=1.
+- SQL: `28_arranque_cxc.sql` (carga inicial desde la hoja CREDITOS, con las correcciones de Diana del 14/12; datos reales, no publicar). Correr después del 29. Verificación: clientes=51, no_cuadran=0, saldo_total=311304.75. Se niega a correr dos veces.
+- Sin archivos web.
+
+## Paso 19: abonos según el proceso de la oficina
+
+- SQL: `30_abonos_proceso.sql`. Verificación: saldo_abono=1, columnas=4, nota_unica=1, cheque_3=1.
+- Registrar abono: número de nota de abono (correlativo del talonario, único), factura obligatoria de la lista de pendientes del cliente (si no tiene en el libro, se escribe el número), monto y saldo que dictó el motorista. La pantalla compara al momento con el estado de cuenta; si no cuadra se puede registrar y queda marcado "revisar saldo".
+- Confirmar: efectivo → Diana; transferencia → solo Gloria (o Gerencia), botón "Ya está en el banco"; cheque → "Registrar reserva" con el número de reserva (ahí cuenta). Rebotó lo anula y avisa a quien lo registró.
+- Estado de cuenta: botón "Copiar para Teams" (formato del grupo de créditos: código, fecha, facturas con saldo, SALDO TOTAL y último abono).
+- Archivos: modulos/abonos.js, modulos/estados.js, styles.css. md5 en md5_web_paso19.txt.
+
+## Paso 20: Excel mensual de reportes de personal
+
+- Pegar `31_exportar_personal.sql` en el SQL Editor. Al final debe mostrar tabla=1, vista=1, funcion=1.
+- Subir `modulos/personal.js`. Es el único archivo que cambia respecto del paso 19; ver `md5_web_paso20.txt`.
+- Uso: Gloria abre Reporte de personal → Reportes de las monitoras → elige el mes → Exportar a Excel. El Excel trae dos hojas:
+  - Resumen: solo los empleados con reportes, el total y una columna por tipo.
+  - Detalle: un reporte por fila.
+- Solo salen los reportes vigentes; los rechazados no salen. No se borra nada. Cada exportación queda registrada con quién la hizo y cuándo.
+
 ## Recorrido de 30 minutos (en el proyecto de pruebas)
 
 Antes: en Supabase → Authentication → Sign In / Providers, apagar "Allow new users to sign up". Abrir el sitio (GitHub Pages o local) en una ventana normal y otra de incógnito para cambiar de usuario sin cerrar sesión.
