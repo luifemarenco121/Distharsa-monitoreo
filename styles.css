@@ -549,3 +549,13 @@ td .btn.sm{white-space:nowrap}
 .otro-res .linkbtn{margin-left:6px}
 .otro-datos{background:#FFF8EA;border:1px solid #EBD3A6;border-radius:8px;padding:8px 10px;margin:0 0 12px;font-size:13px;line-height:1.5}
 .otro-datos .k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--gold, #C08A3E);font-weight:600}
+/* (paso 22) taller y viajes */
+tr.badrow td{background:var(--red-soft)}
+tr.warnrow td{background:var(--amber-soft)}
+tr.rowlink:hover td{background:#F2F6F8}
+@media print{
+  body:has(.imprimible) .overlay{position:static;background:none;padding:0}
+  body:has(.imprimible) .modal{max-width:none!important;box-shadow:none;max-height:none;overflow:visible}
+  body:has(.imprimible) .modal .close{display:none}
+  body:has(.imprimible) #app > :not(.overlay):not(:has(.overlay)){display:none}
+}
