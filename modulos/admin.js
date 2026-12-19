@@ -8,6 +8,7 @@ import { sb, q, rpc, limpiarCatalogo } from '../supabase-client.js';
 import Bajas from './bajas.js';
 import Personal from './personal.js';
 import { Tabla, Equivalencias, TIPOS_ACTOR, sinT } from './catalogos.js';
+import { etiquetaTipoProv } from './otro.js';
 
 const SECCIONES = [
   { id: 'clientes', label: 'Clientes', sub: 'bajas y reactivar', modulo: 'aut_baja' },
@@ -215,13 +216,35 @@ function Pendientes({ onCambio }) {
   }}<//>`}<//></div>`;
 }
 
+/* (paso 21) lo que llenó la monitora en la ventana "Otro" → valores para crear */
+const tipoActorDe = (t) => (['molino', 'proveedor', 'distribuidora'].includes(t) ? t : 'distribuidora');
+function fabricanteDe(om, d) {
+  if (!om || !om.fabricante) return '';                       // sin datos: el fabricante es el mismo proveedor (como antes)
+  if (d.actores.some((a) => a.codigo === om.fabricante)) return om.fabricante;
+  return d.actores.some((a) => a.codigo === 'SIN FABRICANTE') ? 'SIN FABRICANTE' : '';
+}
+function DatosMonitora({ od, d }) {
+  if (!od || (!od.marca && !od.prov)) return null;
+  const fam = (c) => (d.familias.find((f) => f.codigo === c) || {}).nombre || c;
+  const act = (c) => (d.actores.find((a) => a.codigo === c) || {}).nombre || c;
+  const m = od.marca, pv = od.prov;
+  return html`<div class="otro-datos">
+    <div class="k">Lo que llenó la monitora</div>
+    ${pv && html`<div>Proveedor: <b>${pv.nombre}</b> · ${etiquetaTipoProv(pv.tipo)}${pv.nota ? ' · ' + pv.nota : ''}</div>`}
+    ${m && html`<div>Marca: <b>${m.nombre}</b> · ${fam(m.familia)} · molino: ${m.fabricante === 'NOSE' ? 'no sabe' : m.fabricante === 'OTRO' ? html`<b>${m.fabricante_otro}</b> (no registrado: créelo en Proveedores si hace falta)` : act(m.fabricante)}</div>`}
+  </div>`;
+}
+
 function Pendiente({ x, d, onListo }) {
+  const od = x.otro_datos || {};
   const provNuevo = !!x.proveedor_otro;
+  const nomProvOtro = (od.prov && od.prov.nombre) || x.proveedor_otro;
+  const provInicial = () => ({ nombre: nomProvOtro, codigo: codigoDe(nomProvOtro), tipo: tipoActorDe(od.prov && od.prov.tipo), nota: (od.prov && od.prov.nota) || '' });
   const [prov, setProv] = useState(provNuevo ? '' : x.proveedor || '');
-  const [crearProv, setCrearProv] = useState(provNuevo && !d.actores.some((a) => sinT(a.nombre) === sinT(x.proveedor_otro))
-    ? { nombre: x.proveedor_otro, codigo: codigoDe(x.proveedor_otro), tipo: 'distribuidora' } : null);
+  const [crearProv, setCrearProv] = useState(provNuevo && !d.actores.some((a) => sinT(a.nombre) === sinT(nomProvOtro)) ? provInicial() : null);
   const [art, setArt] = useState('');
-  const [crearArt, setCrearArt] = useState(x.texto ? { codigo: codigoDe(x.texto), familia: 'harina' } : null);
+  const artInicial = () => ({ codigo: codigoDe((od.marca && od.marca.nombre) || x.texto), familia: (od.marca && od.marca.familia) || 'harina', fabricante: fabricanteDe(od.marca, d) });
+  const [crearArt, setCrearArt] = useState(x.texto ? artInicial() : null);
   const [ocupado, setOcupado] = useState(false);
   const nomFam = (cod) => (d.familias.find((f) => f.codigo === cod) || {}).nombre || cod;
   const provOk = crearProv ? crearProv.nombre.trim() && crearProv.codigo.trim() && !d.actores.some((a) => a.codigo === crearProv.codigo.trim()) : !!prov;
@@ -232,10 +255,10 @@ function Pendiente({ x, d, onListo }) {
     try {
       await accion(async () => {
         let pc = prov;
-        if (crearProv) { pc = crearProv.codigo.trim(); await q(sb.from('actores_mercado').insert({ codigo: pc, nombre: crearProv.nombre.trim(), tipo: crearProv.tipo }).select('codigo')); }
+        if (crearProv) { pc = crearProv.codigo.trim(); await q(sb.from('actores_mercado').insert({ codigo: pc, nombre: crearProv.nombre.trim(), tipo: crearProv.tipo, nota: (crearProv.nota || '').trim() || null }).select('codigo')); }
         let m = null, pr = null;
         if (x.texto) {
-          if (crearArt) { m = crearArt.codigo.trim(); await q(sb.from('marcas_competencia').insert({ codigo: m, fabricante: pc, familia: crearArt.familia }).select('codigo')); }
+          if (crearArt) { m = crearArt.codigo.trim(); await q(sb.from('marcas_competencia').insert({ codigo: m, fabricante: crearArt.fabricante || pc, familia: crearArt.familia }).select('codigo')); }
           else if (art.startsWith('m:')) m = art.slice(2); else pr = art.slice(2);
         }
         return rpc('resolver_articulo_pendiente', { p_id: x.id, p_estado: 'agregado', p_proveedor: pc, p_marca: m, p_producto: pr });
@@ -254,6 +277,7 @@ function Pendiente({ x, d, onListo }) {
       titulo=${x.texto ? '"' + x.texto + '"' : '"' + x.proveedor_otro + '"'}>
     <div class="small muted" style="margin-bottom:12px">Lo escribió ${x.reportado_por_nombre || '—'} ${x.solicitud_precio_id ? 'en la solicitud de precio de' : 'en la llamada a'} <b>${x.cliente_actual}</b> · ${x.cliente_nombre || ''} ·
       proveedor: <b>${provNuevo ? x.proveedor_otro + ' (no registrado)' : nombreProv(x.proveedor)}</b></div>
+    <${DatosMonitora} od=${x.otro_datos} d=${d} />
     <div class="grid">
       <${Campo} label="Proveedor">
         ${crearProv ? html`<div class="pend-crear">
@@ -263,16 +287,19 @@ function Pendiente({ x, d, onListo }) {
             ${d.actores.some((a) => a.codigo === crearProv.codigo.trim()) && html`<div class="hint warn">Ese código ya existe: elíjalo de la lista.</div>`}
             <button class="linkbtn" onClick=${() => setCrearProv(null)}>Es uno que ya existe</button></div>`
           : html`<${Combo} opciones=${d.actores.filter((a) => a.activo && a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.nombre, sub: a.codigo }))} valor=${prov} label="Proveedor" onChange=${setProv} />
-            ${provNuevo && html`<button class="linkbtn" style="margin-top:6px" onClick=${() => setCrearProv({ nombre: x.proveedor_otro, codigo: codigoDe(x.proveedor_otro), tipo: 'distribuidora' })}>Crear proveedor nuevo</button>`}`}
+            ${provNuevo && html`<button class="linkbtn" style="margin-top:6px" onClick=${() => setCrearProv(provInicial())}>Crear proveedor nuevo</button>`}`}
       <//>
       ${x.texto && html`<${Campo} label="Artículo">
         ${crearArt ? html`<div class="pend-crear">
             <input class="in mono" value=${crearArt.codigo} placeholder="Artículo" onInput=${(e) => setCrearArt({ ...crearArt, codigo: e.target.value.toUpperCase() })} />
             <${Combo} opciones=${d.familias.map((f) => ({ v: f.codigo, t: f.nombre }))} valor=${crearArt.familia} label="Familia" onChange=${(v) => setCrearArt({ ...crearArt, familia: v })} />
+            <${Combo} label="Molino o fábrica" valor=${crearArt.fabricante} placeholder="Molino o fábrica (vacío = el mismo proveedor)"
+              opciones=${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.codigo === 'SIN FABRICANTE' ? 'No se sabe (por definir)' : a.nombre, sub: a.codigo }))}
+              onChange=${(v) => setCrearArt({ ...crearArt, fabricante: v || '' })} />
             ${d.marcas.some((m) => m.codigo === crearArt.codigo.trim()) && html`<div class="hint warn">Ese artículo ya existe: elíjalo de la lista.</div>`}
             <button class="linkbtn" onClick=${() => setCrearArt(null)}>Es uno que ya existe</button></div>`
           : html`<${Combo} opciones=${opsArt} valor=${art} label="Artículo" onChange=${setArt} />
-            <button class="linkbtn" style="margin-top:6px" onClick=${() => setCrearArt({ codigo: codigoDe(x.texto), familia: 'harina' })}>Crear artículo nuevo</button>`}
+            <button class="linkbtn" style="margin-top:6px" onClick=${() => setCrearArt(artInicial())}>Crear artículo nuevo</button>`}
       <//>`}
     </div>
     <div class="row" style="margin-top:14px">

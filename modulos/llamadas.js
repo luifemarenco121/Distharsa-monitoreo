@@ -7,10 +7,11 @@
 // Paso 7: historial del cliente a la derecha (solo el resumen que deja la supervisora al
 // confirmar), confirmación de saldo, y la monitora edita su llamada hasta que la confirmen.
 import {
-  html, useState, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
+  html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Seg,
   Estado, useCarga, accion, toast, BuscadorCliente, SelProducto, dinero, num, hora, fecha, aNum, UNIDADES, Combo, FrecIn, frecOk
 , NumIn, etiquetaFrec, ModalEliminar, esSupervision, ClienteTxt, TituloCli, FichaCliente } from '../ui.js';
 import { sb, q, rpc, catalogo, parametro, hoyISO } from '../supabase-client.js';
+import { ModalOtro, ResumenOtro, otroCompleto, catalogoOtro } from './otro.js';
 
 const ATENDIO = ['Cliente', 'Familiar o tercero', 'No contestó'];
 let idLocal = 0;
@@ -221,6 +222,28 @@ function Formulario({ ctx, d, onRecargar }) {
   }
   const cambiarNos = (fid, c) => setNos((l) => l.map((x) => (x._id === fid ? { ...x, ...c } : x)));
   const cambiarComp = (fid, c) => setComp((l) => l.map((x) => (x._id === fid ? { ...x, ...c } : x)));
+  // (paso 21) ventana "Otro": { id de la fila, tipo 'prov' | 'marca' }
+  const [ventana, setVentana] = useState(null);
+  const [catOtro, setCatOtro] = useState(null);
+  useEffect(() => { catalogoOtro().then(setCatOtro).catch(() => {}); }, []);
+  const datosOtro = (x, t) => (x.otro_datos || {})[t] || null;
+  const conOtro = (x, t, v) => { const o = { ...(x.otro_datos || {}) }; if (v) o[t] = v; else delete o[t]; return Object.keys(o).length ? o : null; };
+  function elegirProv(x, v) {
+    if (v === 'otro') { cambiarComp(x._id, { proveedor: 'otro', que: x.proveedor === 'otro' ? x.que : '' }); if (!datosOtro(x, 'prov')) setVentana({ id: x._id, tipo: 'prov' }); return; }
+    cambiarComp(x._id, { proveedor: v, proveedor_otro: '', que: v && v === x.proveedor ? x.que : '', otro_datos: conOtro(x, 'prov', null) });
+  }
+  function elegirQue(x, v) {
+    if (v === 'otro') { cambiarComp(x._id, { que: 'otro' }); if (!datosOtro(x, 'marca')) setVentana({ id: x._id, tipo: 'marca' }); return; }
+    cambiarComp(x._id, { que: v, que_otro: '', otro_datos: conOtro(x, 'marca', null) });
+  }
+  function cerrarVentana(datos) {
+    const x = comp.find((y) => y._id === ventana.id), t = ventana.tipo;
+    setVentana(null);
+    if (!x) return;
+    if (datos) return cambiarComp(x._id, { [t === 'prov' ? 'proveedor_otro' : 'que_otro']: datos.nombre, otro_datos: conOtro(x, t, datos) });
+    // canceló sin haber llenado nunca: se quita el "Otro"
+    if (!datosOtro(x, t)) cambiarComp(x._id, t === 'prov' ? { proveedor: '', proveedor_otro: '', que: '' } : { que: '', que_otro: '' });
+  }
   const noContesto = form.quien_atendio === 'No contestó';
   const telefonos = [cli.telefonos, cli.telefono2].filter(Boolean);
 
@@ -245,7 +268,9 @@ function Formulario({ ctx, d, onRecargar }) {
     if (!noNos) nos.forEach((x, i) => { if (!x.producto) faltas.push(`Nos compra, fila ${i + 1}: elija el producto`); if (!frecOk(x.frecuencia)) faltas.push(`Nos compra, fila ${i + 1}: cada cuánto compra`); });
     comp.forEach((x, i) => {
       if (!x.proveedor || (x.proveedor === 'otro' && !x.proveedor_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: a quién le compra`);
+      else if (x.proveedor === 'otro' && !otroCompleto(datosOtro(x, 'prov'), 'prov')) faltas.push(`Competencia, fila ${i + 1}: llene los datos del proveedor nuevo`);
       if (!x.que || (x.que === 'otro' && !x.que_otro.trim())) faltas.push(`Competencia, fila ${i + 1}: qué le compra`);
+      else if (x.que === 'otro' && !otroCompleto(datosOtro(x, 'marca'), 'marca')) faltas.push(`Competencia, fila ${i + 1}: llene los datos de la marca nueva`);
       if (!frecOk(x.frecuencia)) faltas.push(`Competencia, fila ${i + 1}: cada cuánto compra`);
     });
   }
@@ -368,16 +393,14 @@ function Formulario({ ctx, d, onRecargar }) {
         <${Campo} label=${'Proveedor ' + (i + 1)}>
           <${Combo} amb=${!x.proveedor} valor=${x.proveedor} placeholder="Escriba a quién le compra" label="Proveedor"
             opciones=${d.actores.map((a) => ({ v: a.codigo, t: a.nombre || a.codigo })).concat([{ v: 'otro', t: 'Otro (escribir)' }])}
-            onChange=${(v) => cambiarComp(x._id, { proveedor: v, que: v && v === x.proveedor ? x.que : '' })} />
-          ${x.proveedor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${x.proveedor_otro} onInput=${(e) => cambiarComp(x._id, { proveedor_otro: e.target.value })} />`}
+            onChange=${(v) => elegirProv(x, v)} />
+          ${x.proveedor === 'otro' && html`<${ResumenOtro} o=${datosOtro(x, 'prov')} tipo="prov" cat=${catOtro} onEditar=${() => setVentana({ id: x._id, tipo: 'prov' })} />`}
         <//>
         <${Campo} label="Qué le compra">
           <${Combo} amb=${!x.que && !!x.proveedor} disabled=${!x.proveedor} valor=${x.que} label="Qué le compra"
             placeholder=${x.proveedor ? 'Escriba el artículo' : 'Elija primero el proveedor'}
-            opciones=${opcionesQue(d, x)} onChange=${(v) => cambiarComp(x._id, { que: v })} />
-          ${x.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Qué le compra (como lo dice el cliente)" value=${x.que_otro} onInput=${(e) => cambiarComp(x._id, { que_otro: e.target.value })} />
-            <div class="hint">No está registrado: al cerrar la llamada le llega aviso a la supervisora para agregarlo.</div>`}
-          ${x.proveedor === 'otro' && x.que !== 'otro' && html`<div class="hint">Proveedor no registrado: la supervisora recibirá aviso para agregarlo.</div>`}
+            opciones=${opcionesQue(d, x)} onChange=${(v) => elegirQue(x, v)} />
+          ${x.que === 'otro' && html`<${ResumenOtro} o=${datosOtro(x, 'marca')} tipo="marca" cat=${catOtro} onEditar=${() => setVentana({ id: x._id, tipo: 'marca' })} />`}
         <//>
         <${Campo} label="Cantidad"><${NumIn} cls="in mono" valor=${x.cantidad ?? ''} onNum=${(n) => cambiarComp(x._id, { cantidad: n })} /><//>
         <${Campo} label="Cada cuánto"><${FrecIn} valor=${x.frecuencia} amb=${!frecOk(x.frecuencia)} onChange=${(v) => cambiarComp(x._id, { frecuencia: v })} /><//>
@@ -415,6 +438,10 @@ function Formulario({ ctx, d, onRecargar }) {
       <span style="flex:1"></span>
       <${Btn} variant="danger" onClick=${() => setEliminar(true)}>Eliminar llamada<//>
     </div>
+    ${ventana && (() => { const x = comp.find((y) => y._id === ventana.id) || {};
+      return html`<${ModalOtro} tipo=${ventana.tipo} inicial=${datosOtro(x, ventana.tipo) || { nombre: ventana.tipo === 'prov' ? x.proveedor_otro || '' : x.que_otro || '' }}
+        proveedor=${ventana.tipo === 'marca' ? (x.proveedor === 'otro' ? x.proveedor_otro : (d.actores.find((a) => a.codigo === x.proveedor) || {}).nombre) : ''}
+        onAceptar=${cerrarVentana} onCancelar=${() => cerrarVentana(null)} />`; })()}
     ${eliminar && html`<${ModalEliminar} tipo="llamada" id=${ll.id} que="esta llamada" cambiarCliente
       onCancelar=${() => setEliminar(false)} onListo=${(r) => { setEliminar(false); if (r === 'cambiado') onRecargar(); else ctx.navegar('llamadas', { tab: 'hoy' }); }} />`}
     </div>

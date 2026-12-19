@@ -6,6 +6,7 @@ import {
   BuscadorCliente, SelProducto, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto, Combo, FrecIn, frecOk
 , NumIn, BotonEliminar, esSupervision, ClienteTxt } from '../ui.js';
 import { sb, q, rpc, catalogo, precioActual } from '../supabase-client.js';
+import { ModalOtro, ResumenOtro, otroCompleto, catalogoOtro } from './otro.js';
 
 const PAGO = ['Contado', 'Crédito', 'Mixto', 'No dijo'];
 const TONO = { pendiente: '', aprobada: 'teal', rechazada: 'red', anulada: '' };
@@ -59,12 +60,27 @@ function Form({ ctx, d }) {
       que_otro: c.marca_otra || '', producto: c.producto || eqDe(c.marca_competencia),
       competidor: c.proveedor_otro ? 'otro' : c.proveedor && c.proveedor !== 'DISTHARSA' ? c.proveedor : '', competidor_otro: c.proveedor_otro || '',
       precio_competencia: c.precio,
-      cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: c.frecuencia || ''
+      cantidad: c.cantidad, unidad: c.unidad || '', frecuencia: c.frecuencia || '',
+      _deLlamada: !!(c.marca_otra || c.proveedor_otro)   // ese "Otro" ya le llegó a la supervisora desde la llamada
     }));
     return deLlamada.length ? deLlamada : [filaVacia()];
   });
   const [ocupado, setOcupado] = useState(false);
   const setF = (id, c) => setFilas((fs) => fs.map((f) => (f._id === id ? { ...f, ...c } : f)));
+  // (paso 21) ventana "Otro": { id de la fila, tipo 'prov' | 'marca' }
+  const [ventana, setVentana] = useState(null);
+  const [catOtro, setCatOtro] = useState(null);
+  useEffect(() => { catalogoOtro().then(setCatOtro).catch(() => {}); }, []);
+  const datosOtro = (f, t) => (f.otro_datos || {})[t] || null;
+  const conOtro = (f, t, v) => { const o = { ...(f.otro_datos || {}) }; if (v) o[t] = v; else delete o[t]; return Object.keys(o).length ? o : null; };
+  const pideOtro = (f, t) => !f._deLlamada && !otroCompleto(datosOtro(f, t), t);
+  function cerrarVentana(datos) {
+    const f = filas.find((y) => y._id === ventana.id), t = ventana.tipo;
+    setVentana(null);
+    if (!f) return;
+    if (datos) return setF(f._id, { [t === 'prov' ? 'competidor_otro' : 'que_otro']: datos.nombre, otro_datos: conOtro(f, t, datos), _deLlamada: false });
+    if (!datosOtro(f, t) && !f._deLlamada) setF(f._id, t === 'prov' ? { competidor: '', competidor_otro: '' } : { que: '', que_otro: '' });
+  }
 
   // precio actual nuestro cuando cambia el producto
   useEffect(() => {
@@ -82,7 +98,9 @@ function Form({ ctx, d }) {
     if (!f.producto) faltas.push(`Fila ${i + 1}: nuestro producto`);
     if (f.precio_competencia == null) faltas.push(`Fila ${i + 1}: precio de la competencia`);
     if (!f.competidor || (f.competidor === 'otro' && !f.competidor_otro.trim())) faltas.push(`Fila ${i + 1}: a quién le compra`);
+    else if (f.competidor === 'otro' && pideOtro(f, 'prov')) faltas.push(`Fila ${i + 1}: llene los datos del proveedor nuevo`);
     if (f.que === 'otro' && !f.que_otro.trim()) faltas.push(`Fila ${i + 1}: escriba la marca que compra`);
+    else if (f.que === 'otro' && pideOtro(f, 'marca')) faltas.push(`Fila ${i + 1}: llene los datos de la marca nueva`);
   });
   if (!cab.forma_pago) faltas.push('Forma de pago');
 
@@ -99,7 +117,8 @@ function Form({ ctx, d }) {
           producto_competencia: f.que.startsWith('p:') ? f.que.slice(2) : null,
           marca_otra: f.que === 'otro' ? f.que_otro.trim() : null,
           competidor: f.competidor && f.competidor !== 'otro' ? f.competidor : null,
-          competidor_otro: f.competidor === 'otro' ? f.competidor_otro.trim() : null
+          competidor_otro: f.competidor === 'otro' ? f.competidor_otro.trim() : null,
+          otro_datos: f.otro_datos || null
         }))
       }), 'Solicitud enviada');
       if (p.luego === 'credito') ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente });
@@ -129,17 +148,19 @@ function Form({ ctx, d }) {
           <div class="fila">
             <${Campo} label="Marca que compra"><${Combo} valor=${f.que} placeholder="Escriba la marca" label="Marca que compra"
               opciones=${opcionesMarca(d)}
-              onChange=${(v) => setF(f._id, { que: v || '', producto: f.producto || (v && v.startsWith('m:') ? eqDe(v.slice(2)) : v && v.startsWith('p:') ? v.slice(2) : '') })} />
-              ${f.que === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Marca que compra (como lo dice el cliente)" value=${f.que_otro} onInput=${(e) => setF(f._id, { que_otro: e.target.value })} />
-                <div class="hint">No está registrada: le llega aviso a la supervisora para agregarla.</div>`}<//>
+              onChange=${(v) => { if (v === 'otro') { setF(f._id, { que: 'otro' }); if (!datosOtro(f, 'marca')) setVentana({ id: f._id, tipo: 'marca' }); return; }
+                setF(f._id, { que: v || '', que_otro: '', otro_datos: conOtro(f, 'marca', null), producto: f.producto || (v && v.startsWith('m:') ? eqDe(v.slice(2)) : v && v.startsWith('p:') ? v.slice(2) : '') }); }} />
+              ${f.que === 'otro' && (f._deLlamada && !datosOtro(f, 'marca') ? html`<div class="otro-res"><b>${f.que_otro}</b> <span class="muted">(de la llamada: ya le llegó a la supervisora)</span></div>`
+                : html`<${ResumenOtro} o=${datosOtro(f, 'marca')} tipo="marca" cat=${catOtro} onEditar=${() => setVentana({ id: f._id, tipo: 'marca' })} />`)}<//>
             <${Campo} label="Nuestro producto" req hint=${eqs.length ? 'Equivalentes: ' + eqs.join(', ') : marca ? 'Marca sin equivalente definido' : ''} warn=${marca && !eqs.length}>
               <${SelProducto} valor=${f.producto} productos=${d.productos} onChange=${(v) => setF(f._id, { producto: v || '' })} /><//>
             <${Campo} label="Le compra a" req><${Combo} valor=${f.competidor} placeholder="Escriba el proveedor" label="Le compra a"
               opciones=${d.actores.filter((a) => a.codigo !== 'DISTHARSA').map((a) => ({ v: a.codigo, t: a.codigo, sub: a.nombre && a.nombre !== a.codigo ? a.nombre : '' }))
                 .concat([{ v: 'otro', t: 'Otro (escribir)' }])}
-              onChange=${(v) => setF(f._id, { competidor: v || '' })} />
-              ${f.competidor === 'otro' && html`<input class="in" style="margin-top:6px" placeholder="Nombre del proveedor" value=${f.competidor_otro} onInput=${(e) => setF(f._id, { competidor_otro: e.target.value })} />
-                <div class="hint">Proveedor no registrado: le llega aviso a la supervisora para agregarlo.</div>`}<//>
+              onChange=${(v) => { if (v === 'otro') { setF(f._id, { competidor: 'otro' }); if (!datosOtro(f, 'prov')) setVentana({ id: f._id, tipo: 'prov' }); return; }
+                setF(f._id, { competidor: v || '', competidor_otro: '', otro_datos: conOtro(f, 'prov', null) }); }} />
+              ${f.competidor === 'otro' && (f._deLlamada && !datosOtro(f, 'prov') ? html`<div class="otro-res"><b>${f.competidor_otro}</b> <span class="muted">(de la llamada: ya le llegó a la supervisora)</span></div>`
+                : html`<${ResumenOtro} o=${datosOtro(f, 'prov')} tipo="prov" cat=${catOtro} onEditar=${() => setVentana({ id: f._id, tipo: 'prov' })} />`)}<//>
             <${Campo} label="Precio competencia" req><${NumIn} cls="in mono" valor=${f.precio_competencia ?? ''} onNum=${(n) => setF(f._id, { precio_competencia: n })} /><//>
             <${Campo} label="Nuestro precio actual" hint=${f.fuente}><${NumIn} cls="in mono" valor=${f.precio_actual ?? ''} onNum=${(n) => setF(f._id, { precio_actual: n })} /><//>
             <${Campo} label="Diferencia"><div class=${'ro dif ' + (dif > 0 ? 'neg' : 'pos')}>${dif == null ? '—' : (dif > 0 ? '+' : '') + dinero(dif) + ' (' + num(pct, 1) + '%)'}</div><//>
@@ -163,7 +184,11 @@ function Form({ ctx, d }) {
     <div class="actions">
       <${Btn} onClick=${enviar} disabled=${ocupado || faltas.length > 0}>Enviar solicitud<//>
       ${p.luego === 'credito' && html`<${Btn} variant="ghost" onClick=${() => ctx.navegar('sol-credito', { llamada: p.llamada, bloque: p.bloque, cliente: p.cliente })}>Omitir y pasar a crédito<//>`}
-    </div>`;
+    </div>
+    ${ventana && (() => { const f = filas.find((y) => y._id === ventana.id) || {};
+      return html`<${ModalOtro} tipo=${ventana.tipo} inicial=${datosOtro(f, ventana.tipo) || { nombre: ventana.tipo === 'prov' ? f.competidor_otro || '' : f.que_otro || '' }}
+        proveedor=${ventana.tipo === 'marca' ? (f.competidor === 'otro' ? f.competidor_otro : (d.actores.find((a) => a.codigo === f.competidor) || {}).nombre) : ''}
+        onAceptar=${cerrarVentana} onCancelar=${() => cerrarVentana(null)} />`; })()}`;
 }
 
 /* agrupa filas de v_precio_items por solicitud */

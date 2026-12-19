@@ -544,3 +544,8 @@ td .btn.sm{white-space:nowrap}
 .saldo-cmp.bien { background: #E6F2F0; border-left: 3px solid var(--teal, #2A8C82); }
 .saldo-cmp.mal { background: #FDF3E1; border-left: 3px solid var(--gold, #C08A3E); }
 .teams-txt { font-size: 13px; line-height: 1.45; white-space: pre; resize: vertical; }
+/* (paso 21) ventana "Otro" */
+.otro-res{margin-top:6px;font-size:13px;line-height:1.35}
+.otro-res .linkbtn{margin-left:6px}
+.otro-datos{background:#FFF8EA;border:1px solid #EBD3A6;border-radius:8px;padding:8px 10px;margin:0 0 12px;font-size:13px;line-height:1.5}
+.otro-datos .k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--gold, #C08A3E);font-weight:600}
