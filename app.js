@@ -23,7 +23,8 @@ export const MENU = [
   { id: 'bajas', oculto: true, modulos: ['aut_baja'], label: 'Administración', archivo: 'admin.js', vista: 'clientes' },
   { id: 'empleados', oculto: true, modulos: ['empleados'], label: 'Administración', archivo: 'admin.js', vista: 'empleados' },
   { id: 'catalogos', oculto: true, modulos: ['diccionario'], label: 'Administración', archivo: 'admin.js', vista: 'proveedores' },
-  { id: 'taller', modulos: ['taller'], label: 'Taller', sub: 'reservado', archivo: 'taller.js' }
+  { id: 'taller', modulos: ['taller'], label: 'Taller', sub: 'órdenes, flota y combustible', archivo: 'taller.js' },
+  { id: 'viajes', modulos: ['viajes'], label: 'Viajes y horas', sub: 'salidas y puntualidad', archivo: 'viajes.js' }
 ];
 
 const ROL = { monitora: 'Monitora', supervisora: 'Supervisora', gerencia: 'Gerencia' };
