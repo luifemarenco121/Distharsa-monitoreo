@@ -559,3 +559,6 @@ tr.rowlink:hover td{background:#F2F6F8}
   body:has(.imprimible) .modal .close{display:none}
   body:has(.imprimible) #app > :not(.overlay):not(:has(.overlay)){display:none}
 }
+/* (paso 23) compras del mes anterior en sol. crédito: mes incompleto o sin datos */
+.ro.ro-aviso{border-color:#E8D6A6;background:var(--amber-soft);color:var(--amber)}
+.txt-aviso{color:var(--amber)}

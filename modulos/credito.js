@@ -1,13 +1,14 @@
 // Módulo CRÉDITO: solicitud (sol_credito) donde la monitora digita el saldo
-// actual y las compras de las últimas 4 semanas; la rotación = compras / saldo
-// la calcula el servidor (no editable; saldo 0 = "sin saldo"). Productos,
+// actual; las compras del MES CALENDARIO ANTERIOR las calcula el servidor desde
+// facturas_hist (HIST/HISTOLD, paso 23) y la rotación = compras / saldo
+// también (no editable; saldo 0 = "sin saldo"). Productos,
 // fecha de salida del pedido, monto y plazo. Bandeja de resolución
 // (aut_credito) con reglas de monto/mora y bloqueo de autoaprobación.
 import {
   html, useState, useEffect, Pagina, Card, Btn, Campo, Chip, Banner, Vacio, Tabs, Estado, useCarga, accion, Seg,
   BuscadorCliente, SelProducto, Combo, dinero, num, fecha, fechaHora, aNum, UNIDADES, ModalTexto
 , NumIn, BotonEliminar, esSupervision, ClienteTxt } from '../ui.js';
-import { sb, q, catalogo, hoyISO } from '../supabase-client.js';
+import { sb, q, rpc, catalogo, hoyISO } from '../supabase-client.js';
 
 const TONO = { pendiente: 'amber', aprobada: 'teal', rechazada: 'red', anulada: '' };
 const NIVEL = { monitora: 1, supervisora: 2, gerencia: 3 };
@@ -22,6 +23,19 @@ export function rotacionDe(compras, saldo) {
   const v = Math.round((Number(compras) / Number(saldo)) * 100) / 100;
   return { valor: v, texto: num(v) };
 }
+
+/* (paso 23) "noviembre 2026" a partir de '2026-11-01' */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+export const mesTxt = (iso) => (iso ? MESES[Number(String(iso).slice(5, 7)) - 1] + ' ' + String(iso).slice(0, 4) : '');
+const finDeMes = (iso) => { const d = new Date(String(iso).slice(0, 7) + '-01T12:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0); return d.toISOString().slice(0, 10); };
+/* Aviso de datos: hasta qué fecha llega el HIST cargado comparado con el fin del mes sumado */
+export function avisoDatos(mes, hasta) {
+  if (!mes) return '';
+  if (!hasta || hasta < mes) return `Sin datos de ${mesTxt(mes)}: el HIST cargado llega hasta ${hasta ? fecha(hasta) : '—'}`;
+  if (hasta < finDeMes(mes)) return `Mes incompleto: el HIST cargado llega hasta ${fecha(hasta)}`;
+  return `Datos cargados hasta ${fecha(hasta)}`;
+}
+const mesIncompleto = (mes, hasta) => !!mes && (!hasta || hasta < finDeMes(mes));
 
 export default function Credito({ ctx, vista }) {
   return vista === 'autorizar' ? html`<${Autorizar} ctx=${ctx} />` : html`<${Solicitar} ctx=${ctx} />`;
@@ -49,11 +63,20 @@ function Nueva({ ctx }) {
 function Form({ ctx, d }) {
   const p = ctx.params;
   const [cli, setCli] = useState(d.cli);
-  const [f, setF] = useState({ saldo_actual: null, compras_4_semanas: null, tipo_credito: '',
+  const [f, setF] = useState({ saldo_actual: null, tipo_credito: '',
     fecha_salida_pedido: '', plazo_dias: null, justificacion: '' });
   const [prods, setProds] = useState(d.consumo.length ? d.consumo.map((x) => ({ producto: x.producto, cantidad: x.cantidad, precio: x.precio }))
     : [{ producto: '', cantidad: null, precio: null }]);
   const [ocupado, setOcupado] = useState(false);
+  // (paso 23) compras del mes anterior: las calcula el servidor; aquí solo se muestran
+  const [compras, setCompras] = useState(null);
+  useEffect(() => {
+    setCompras(null);
+    if (!cli) return;
+    let vivo = true;
+    rpc('compras_mes_anterior', { p_cliente: cli.codigo }).then((r) => vivo && setCompras(r)).catch(() => vivo && setCompras({ error: true }));
+    return () => { vivo = false; };
+  }, [cli && cli.codigo]);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'number' ? aNum(e.target.value) : e.target.value });
 
   const faltas = [];
@@ -65,10 +88,10 @@ function Form({ ctx, d }) {
   if (!f.fecha_salida_pedido) faltas.push('Cuándo sale el pedido');
   if (!prods.some((x) => x.producto)) faltas.push('Al menos un producto');
   if (f.saldo_actual == null || f.saldo_actual < 0) faltas.push('Saldo actual del cliente');
-  if (f.compras_4_semanas == null || f.compras_4_semanas < 0) faltas.push('Compras de las últimas 4 semanas');
   const saldoCero = f.saldo_actual === 0;
   if (saldoCero && !f.tipo_credito) faltas.push('Tipo de crédito (saldo 0)');
-  const rot = rotacionDe(f.compras_4_semanas, f.saldo_actual);
+  const comprasMes = compras && !compras.error ? compras.total : null;
+  const rot = rotacionDe(comprasMes, f.saldo_actual);
 
   async function enviar() {
     setOcupado(true);
@@ -92,8 +115,10 @@ function Form({ ctx, d }) {
     ${cli && html`<${Card} titulo="Situación del cliente">
       <div class="grid">
         <${Campo} label="Saldo actual" req hint="Confírmelo con el cliente o con el estado de cuenta"><${NumIn} cls=${'in mono' + (f.saldo_actual == null ? ' bad' : '')} valor=${f.saldo_actual ?? ''} onNum=${(n) => setF({ ...f, saldo_actual: n })} /><//>
-        <${Campo} label="Compras últimas 4 semanas" req hint="Total en $ de lo que compró en las últimas 4 semanas. Si no ha comprado (ej. reactivación), ponga 0."><${NumIn} cls=${'in mono' + (f.compras_4_semanas == null ? ' bad' : '')} valor=${f.compras_4_semanas ?? ''} onNum=${(n) => setF({ ...f, compras_4_semanas: n })} /><//>
-        <${Campo} label="Rotación (calculada)" hint="Compras 4 semanas ÷ saldo. La calcula el sistema; no se edita.">
+        <${Campo} label=${'Compras de ' + (compras && compras.mes ? mesTxt(compras.mes) : 'el mes anterior') + ' (calculadas)'}
+          hint=${!compras ? 'Calculando…' : compras.error ? 'No se pudo calcular; el sistema lo hace al enviar.' : avisoDatos(compras.mes, compras.datos_hasta)}>
+          <div class=${'ro mono' + (compras && !compras.error && mesIncompleto(compras.mes, compras.datos_hasta) ? ' ro-aviso' : '')}>${!compras ? '…' : comprasMes == null ? '—' : dinero(comprasMes) + ' · ' + num(compras.facturas, 0) + ' fact.'}</div><//>
+        <${Campo} label="Rotación (calculada)" hint="Compras del mes anterior ÷ saldo. La calcula el sistema; no se edita.">
           <div class="ro mono">${rot.texto}</div><//>
         ${saldoCero && html`<${Campo} cls="full" label="Tipo de crédito" req hint="Saldo 0: diga si es la primera vez que se le da crédito o si ya nos compra a crédito y hoy no debe nada.">
           <${Seg} opciones=${TIPO_CRED} valor=${f.tipo_credito} mal=${!f.tipo_credito} onChange=${(v) => setF({ ...f, tipo_credito: v })} /><//>`}
@@ -190,8 +215,10 @@ function Solicitud({ s, ctx, reglas, pendiente, onListo }) {
     <div style="padding:0 18px 14px"><div class="dl">
       <div><div class="k">Saldo</div><div class="v mono">${dinero(s.saldo_actual)}</div></div>
       ${s.tipo_credito && html`<div><div class="k">Tipo de crédito</div><div class="v"><${Chip} tono=${s.tipo_credito === 'nuevo' ? 'amber' : 'teal'}>${tipoCredTxt(s.tipo_credito)}<//></div></div>`}
-      <div><div class="k">Compras 4 semanas</div><div class="v mono">${s.compras_4_semanas == null ? '—' : dinero(s.compras_4_semanas)}</div></div>
-      <div><div class="k">Rotación</div><div class="v mono">${s.compras_4_semanas == null ? (s.rotacion == null ? '—' : num(s.rotacion) + ' (anterior)') : rotacionDe(s.compras_4_semanas, s.saldo_actual).texto}</div></div>
+      ${s.compras_mes ? html`<div><div class="k">Compras ${mesTxt(s.compras_mes)}</div><div class="v mono">${s.compras_mes_anterior == null ? '—' : dinero(s.compras_mes_anterior) + ' · ' + num(s.compras_facturas, 0) + ' fact.'}</div>
+          <div class=${'sub' + (mesIncompleto(s.compras_mes, s.compras_datos_hasta) ? ' txt-aviso' : '')}>${avisoDatos(s.compras_mes, s.compras_datos_hasta)}</div></div>`
+        : html`<div><div class="k">Compras 4 semanas</div><div class="v mono">${s.compras_4_semanas == null ? '—' : dinero(s.compras_4_semanas)}</div></div>`}
+      <div><div class="k">Rotación</div><div class="v mono">${s.rotacion != null ? num(s.rotacion) : s.saldo_actual != null && !(Number(s.saldo_actual) > 0) ? 'sin saldo' : '—'}</div></div>
       <div><div class="k">Plazo</div><div class="v mono">${s.plazo_dias ?? '—'} días</div></div>
       <div><div class="k">Productos</div><div class="v small">${listaProds(s.productos_solicitados)}</div></div>
     </div>
