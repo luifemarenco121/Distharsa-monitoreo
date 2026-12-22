@@ -28,8 +28,13 @@ async function idsDe(tabla, cols, ids) {
   return u.length ? porId(await q(sb.from(tabla).select(cols).in('id', u))) : {};
 }
 
+// Supervisora sin el módulo 'taller' (Gloria): solo supervisa. Ve todo, autoriza,
+// rechaza y cierra órdenes; no crea órdenes ni toca catálogos, flota ni bodega.
+let RO = false;
+
 export default function Taller({ ctx }) {
   const sup = esSupervision(ctx);
+  RO = !ctx.tiene('taller');
   const tab = ctx.params.tab || 'inicio';
   const ir = (t, extra) => ctx.navegar('taller', { tab: t, ...(extra || {}) });
   const opciones = [
@@ -115,7 +120,7 @@ function Ordenes({ ctx, sup }) {
       <${Seg} valor=${filtro} onChange=${(v) => setFiltro(v || 'abiertas')} opciones=${[{ v: 'abiertas', l: 'Abiertas' }, { v: 'cerradas', l: 'Cerradas' }, { v: 'todas', l: 'Todas' }]} />
       <input class="in" style="max-width:280px" placeholder="Buscar placa, número o problema" value=${t} onInput=${(e) => setT(e.target.value)} />
       <div style="flex:1"></div>
-      <${Btn} onClick=${() => setEditar({})}>+ Nueva orden<//>
+      ${!RO && html`<${Btn} onClick=${() => setEditar({})}>+ Nueva orden<//>`}
     </div>
     <${Estado} c=${c}>${(l) => {
       const k = t.trim().toLowerCase();
@@ -400,7 +405,7 @@ function Pagos({ ctx }) {
     const total = r2(marcadas.reduce((s, o) => s + Number(o.mo_a_pagar), 0));
     const prom = meses.length ? meses.reduce((s, m) => s + Number(m.mano_obra), 0) / meses.length : 0;
     return html`
-    <${Card} titulo="Trabajos por pagar" acciones=${html`<${Btn} disabled=${!marcadas.length} onClick=${() => setLote(true)}>Armar lote (${marcadas.length} · ${dinero(total)})<//>`} flush>
+    <${Card} titulo="Trabajos por pagar" acciones=${!RO && html`<${Btn} disabled=${!marcadas.length} onClick=${() => setLote(true)}>Armar lote (${marcadas.length} · ${dinero(total)})<//>`} flush>
       <div class="filters row" style="gap:10px;padding:10px 14px">
         <${Campo} label="Desde"><input class="in" type="date" value=${desde} onInput=${(e) => setDesde(e.target.value)} /><//>
         <${Campo} label="Hasta"><input class="in" type="date" value=${hasta} onInput=${(e) => setHasta(e.target.value)} /><//>
@@ -408,7 +413,7 @@ function Pagos({ ctx }) {
         <${Btn} sm variant="ghost" onClick=${() => setSel({})}>Ninguna<//>
       </div>
       ${!l.length ? html`<${Vacio} titulo="Nada por pagar" texto="Las órdenes finalizadas con mano de obra entran aquí solas." />` : html`<div class="scroll"><table><thead><tr><th></th><th>Orden</th><th>Terminada</th><th>Unidad</th><th>Trabajo</th><th>Mecánico</th><th class="num">Mano de obra</th></tr></thead>
-        <tbody>${l.map((o) => html`<tr><td><input type="checkbox" checked=${!!sel[o.id]} onChange=${(e) => setSel({ ...sel, [o.id]: e.target.checked })} /></td>
+        <tbody>${l.map((o) => html`<tr><td><input type="checkbox" disabled=${RO} checked=${!!sel[o.id]} onChange=${(e) => setSel({ ...sel, [o.id]: e.target.checked })} /></td>
           <td class="mono">${o.numero}</td><td>${fecha(o.fecha_fin || o.fecha)}</td><td class="mono">${o.placa}</td><td class="small">${String(o.trabajo_realizado || o.problemas || '').slice(0, 90)}</td>
           <td>${o.lugar || ''}</td><td class="num mono">${dinero(o.mo_a_pagar)}</td></tr>`)}</tbody></table></div>`}<//>
     <${Card} titulo="Lotes pagados" flush>${!lotes.length ? html`<${Vacio} titulo="Sin lotes todavía" />` : html`<div class="scroll"><table><thead><tr><th>Lote</th><th>Fecha</th><th>Mecánico</th><th>Forma</th><th>Órdenes</th><th class="num">Total</th><th></th></tr></thead>
@@ -454,12 +459,12 @@ function ModalLote({ ordenes, total, onCerrar, onListo }) {
 function Flota() {
   const b = useCarga(base, []);
   const [ed, setEd] = useState(null);
-  return html`<${Estado} c=${b}>${(bb) => html`<${Card} flush acciones=${html`<${Btn} onClick=${() => setEd({ placa: '', estado: 'Activo', odo_fuente: 'tablero', rotar_paso: 10000 })}>+ Unidad<//>`}>
+  return html`<${Estado} c=${b}>${(bb) => html`<${Card} flush acciones=${!RO && html`<${Btn} onClick=${() => setEd({ placa: '', estado: 'Activo', odo_fuente: 'tablero', rotar_paso: 10000 })}>+ Unidad<//>`}>
     <div class="scroll"><table><thead><tr><th>Placa</th><th>Código</th><th>Unidad</th><th>Estado</th><th>Motorista</th><th class="num">Odómetro</th><th>Fuente</th><th></th></tr></thead>
     <tbody>${bb.unidades.map((u) => html`<tr><td class="mono"><b>${u.placa}</b></td><td class="mono">${u.codigo || ''}</td><td>${[u.marca, u.modelo, u.anio].filter(Boolean).join(' ')}</td>
       <td><${Chip} tono=${u.estado === 'Activo' ? 'teal' : u.estado === 'En taller' ? 'amber' : ''}>${u.estado}<//>${u.no_transmite ? html` <${Chip} tono="red">N/T<//>` : ''}</td>
       <td>${(bb.empleados.find((e) => e.id === u.motorista_id) || {}).nombre || ''}</td><td class="num mono">${km(u.odometro)}</td>
-      <td>${u.odo_fuente === 'sistema' ? 'rastreo' : 'tablero'}</td><td><${Btn} sm variant="ghost" onClick=${() => setEd(u)}>Editar<//></td></tr>`)}</tbody></table></div>
+      <td>${u.odo_fuente === 'sistema' ? 'rastreo' : 'tablero'}</td><td>${!RO && html`<${Btn} sm variant="ghost" onClick=${() => setEd(u)}>Editar<//>`}</td></tr>`)}</tbody></table></div>
     ${ed && html`<${FichaUnidad} u=${ed} empleados=${bb.empleados} onCerrar=${() => setEd(null)} onListo=${() => { setEd(null); b.recargar(); }} />`}<//>`}<//>`;
 }
 function FichaUnidad({ u, empleados, onCerrar, onListo }) {
@@ -512,7 +517,7 @@ function Mantenimiento() {
         <td class="num">${Number(p.ult_km) ? km(p.ult_km) : '—'}${p.ult_fecha ? html`<div class="sub">${fecha(p.ult_fecha)}</div>` : ''}</td>
         <td class="num">${km(p.proximo_km)}${p.proxima_fecha ? html`<div class="sub">${fecha(p.proxima_fecha)}</div>` : ''}</td>
         <td class="num mono">${p.faltan_km != null ? km(p.faltan_km) : p.faltan_dias != null ? p.faltan_dias + ' días' : '—'}</td>
-        <td><${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Registrar servicio<//></td></tr>`)}</tbody></table></div>`}
+        <td>${!RO && html`<${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Registrar servicio<//>`}</td></tr>`)}</tbody></table></div>`}
       ${ed && html`<${ServicioHecho} p=${ed} onCerrar=${() => setEd(null)} onListo=${() => { setEd(null); c.recargar(); }} />`}<//>`;
   }}<//>`;
 }
@@ -542,7 +547,7 @@ function Llantas() {
     <${Card} flush><div class="scroll"><table><thead><tr><th>Unidad</th><th>Estado</th><th class="num">Odómetro</th><th class="num">Próxima rotación</th><th class="num">Faltan</th><th>Última</th><th></th></tr></thead>
       <tbody>${l.map((u) => html`<tr class=${u.estado === 'Activo' && u.faltan_km != null && u.faltan_km <= 0 ? 'rechazado' : ''}><td class="mono"><b>${u.placa}</b></td><td>${u.estado}</td>
         <td class="num mono">${km(u.odometro)}</td><td class="num mono">${Number(u.rotar_km) ? km(u.rotar_km) : '—'}</td><td class="num mono">${u.faltan_km != null ? km(u.faltan_km) : '—'}</td>
-        <td>${fecha(u.ultima_rotacion)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap"><${Btn} sm variant="ghost" onClick=${() => setHist(u)}>Historial<//><${Btn} sm onClick=${() => setEd(u)}>Registrar<//></div></td></tr>`)}</tbody></table></div><//>
+        <td>${fecha(u.ultima_rotacion)}</td><td><div class="row" style="gap:6px;flex-wrap:nowrap"><${Btn} sm variant="ghost" onClick=${() => setHist(u)}>Historial<//>${!RO && html`<${Btn} sm onClick=${() => setEd(u)}>Registrar<//>`}</div></td></tr>`)}</tbody></table></div><//>
     ${ed && html`<${Rotacion} u=${ed} onCerrar=${() => setEd(null)} onListo=${() => { setEd(null); c.recargar(); }} />`}
     ${hist && html`<${HistRot} u=${hist} onCerrar=${() => setHist(null)} />`}`;
   }}<//>`;
@@ -578,7 +583,7 @@ function Combustible() {
   const det = useCarga(() => (uni ? q(sb.from('taller_v_combustible').select('*').eq('unidad_id', uni).order('fecha', { ascending: false }).order('id', { ascending: false }).limit(200)) : Promise.resolve([])), [uni]);
   return html`<${Estado} c=${b}>${(bb) => html`
     <div class="filters row" style="gap:10px;margin-bottom:12px"><div style="min-width:260px"><${Combo} opciones=${[{ v: '', t: 'Todas las unidades' }].concat(opsUnidad(bb.unidades))} valor=${uni} onChange=${setUni} /></div>
-      <div style="flex:1"></div><${Btn} onClick=${() => setNueva(true)}>+ Carga de combustible<//></div>
+      <div style="flex:1"></div>${!RO && html`<${Btn} onClick=${() => setNueva(true)}>+ Carga de combustible<//>`}</div>
     ${!uni ? html`<${Card} titulo="Rendimiento por unidad" flush><${Estado} c=${res}>${(l) => html`<div class="scroll"><table><thead><tr><th>Unidad</th><th class="num">Cargas</th><th class="num">Gasto</th><th class="num">Galones</th><th class="num">Km medidos</th><th class="num">Km/gal</th><th class="num">$/km sin IVA</th><th class="num">Quieta</th></tr></thead>
       <tbody>${l.map((x) => html`<tr style="cursor:pointer" onClick=${() => setUni(x.unidad_id)}><td class="mono"><b>${x.placa}</b></td><td class="num">${x.cargas}</td><td class="num mono">${dinero(x.gasto)}</td><td class="num mono">${num(x.galones, 3)}</td>
         <td class="num mono">${km(x.recorrido)}</td><td class="num mono">${num(x.km_galon)}${Number(x.km_galon) > 35 ? html` <${Chip} tono="red">revisar<//>` : ''}</td><td class="num mono">${x.valor_km != null ? '$' + num(x.valor_km, 4) : '—'}</td><td class="num">${x.quietas || ''}</td></tr>`)}</tbody></table></div>`}<//><//>`
@@ -633,13 +638,13 @@ function Bodega() {
   }, []);
   return html`<div>
     <div class="row" style="gap:10px;margin-bottom:12px"><${Seg} valor=${t} onChange=${(v) => setT(v || 'existencias')} opciones=${[{ v: 'existencias', l: 'Existencias' }, { v: 'kardex', l: 'Kardex' }]} />
-      <div style="flex:1"></div><${Btn} variant="ghost" onClick=${() => setEd({ codigo: '', nombre: '', unidad: '', unidad_compra: '', factor: 1, minimo: 0 })}>+ Producto<//><${Btn} onClick=${() => setMov(true)}>+ Movimiento<//></div>
+      <div style="flex:1"></div>${!RO && html`<${Btn} variant="ghost" onClick=${() => setEd({ codigo: '', nombre: '', unidad: '', unidad_compra: '', factor: 1, minimo: 0 })}>+ Producto<//><${Btn} onClick=${() => setMov(true)}>+ Movimiento<//>`}</div>
     ${t === 'existencias' ? html`<${Card} flush><${Estado} c=${ex}>${(l) => html`<div class="hint" style="padding:8px 14px">Costo promedio ponderado: cada entrada recalcula el promedio; cada salida se lleva cantidad y valor al promedio vigente.</div>
       <div class="scroll"><table><thead><tr><th>Código</th><th>Producto</th><th>Unidad</th><th class="num">Existencia</th><th class="num">Costo prom.</th><th class="num">Valor</th><th class="num">Mínimo</th><th></th></tr></thead>
       <tbody>${l.map((p) => html`<tr class=${p.bajo_minimo ? 'rechazado' : ''}><td class="mono">${p.codigo}</td><td>${p.nombre}${!p.activo ? html` <${Chip}>inactivo<//>` : ''}</td>
         <td>${p.unidad}${Number(p.factor) > 1 ? html`<div class="sub">1 ${p.unidad_compra} = ${num(p.factor)}</div>` : ''}</td>
         <td class="num mono">${p.en_uso ? num(p.saldo) : '—'}</td><td class="num mono">${dinero(p.costo_promedio)}</td><td class="num mono">${dinero(p.valor)}</td><td class="num">${num(p.minimo)}</td>
-        <td><${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Editar<//></td></tr>`)}</tbody></table></div>`}<//><//>`
+        <td>${!RO && html`<${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Editar<//>`}</td></tr>`)}</tbody></table></div>`}<//><//>`
     : html`<${Card} flush><${Estado} c=${kx}>${(l) => !l.length ? html`<${Vacio} titulo="Kardex vacío" texto="Arranca con el conteo físico (saldo inicial)." />` : html`<div class="scroll"><table><thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th class="num">Cantidad</th><th class="num">Costo unit.</th><th>Destino</th><th>Orden</th><th>Obs.</th></tr></thead>
       <tbody>${l.map((m) => html`<tr><td>${fecha(m.fecha)}</td><td>${m.taller_productos.nombre}</td><td>${m.tipo.replace('_', ' ')}</td><td class="num mono">${num(m.cantidad)} ${m.taller_productos.unidad}</td>
         <td class="num mono">${Number(m.costo_unit) ? dinero(m.costo_unit) : ''}</td><td class="mono">${m.destino || ''}</td><td class="mono">${m.taller_ordenes ? m.taller_ordenes.numero : ''}</td><td class="small">${m.obs || ''}</td></tr>`)}</tbody></table></div>`}<//><//>`}
@@ -724,12 +729,12 @@ function Proveedores() {
     const k = t.trim().toLowerCase();
     const f = l.filter((p) => !k || [p.nombre, p.rubro, p.contacto, p.telefono].join(' ').toLowerCase().includes(k));
     return html`<div class="filters row" style="gap:10px;margin-bottom:12px"><input class="in" style="max-width:320px" placeholder="Buscar proveedor o rubro" value=${t} onInput=${(e) => setT(e.target.value)} />
-      <div style="flex:1"></div><${Btn} onClick=${() => setEd({ nombre: '', activo: true, es_mecanico: false })}>+ Proveedor<//></div>
+      <div style="flex:1"></div>${!RO && html`<${Btn} onClick=${() => setEd({ nombre: '', activo: true, es_mecanico: false })}>+ Proveedor<//>`}</div>
     <${Card} flush><div class="scroll"><table><thead><tr><th>Proveedor</th><th>Rubro</th><th>Contacto</th><th>Cuentas</th><th></th></tr></thead>
       <tbody>${f.map((p) => html`<tr class=${p.activo ? '' : 'rechazado'}><td><b>${p.nombre}</b>${p.es_mecanico ? html` <${Chip} tono="gold">mecánico<//>` : ''}${p.nrc ? html`<div class="sub">NRC ${p.nrc}</div>` : ''}</td>
         <td class="small">${p.rubro || ''}</td><td class="small">${[p.contacto, p.telefono].filter(Boolean).join(' · ')}${p.taller_prov_contactos.map((x) => html`<div class="sub">${[x.nombre, x.telefono].filter(Boolean).join(' · ')}</div>`)}</td>
         <td class="small">${p.taller_prov_cuentas.map((x) => html`<div>${x.banco} <span class="mono">${x.cuenta}</span> ${x.tipo || ''}</div>`)}</td>
-        <td><${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Editar<//></td></tr>`)}</tbody></table></div><//>
+        <td>${!RO && html`<${Btn} sm variant="ghost" onClick=${() => setEd(p)}>Editar<//>`}</td></tr>`)}</tbody></table></div><//>
     ${ed && html`<${Proveedor} p=${ed} onCerrar=${() => setEd(null)} onListo=${() => { setEd(null); c.recargar(); }} />`}`;
   }}<//>`;
 }
@@ -765,9 +770,9 @@ function Tarifario() {
     const k = t.trim().toLowerCase();
     const f = l.filter((x) => !k || (x.nombre + ' ' + (x.sistema || '')).toLowerCase().includes(k));
     return html`<div class="filters row" style="gap:10px;margin-bottom:12px"><input class="in" style="max-width:320px" placeholder="Buscar trabajo o sistema" value=${t} onInput=${(e) => setT(e.target.value)} />
-      <span class="muted small">${l.length} trabajos del mecánico</span><div style="flex:1"></div><${Btn} onClick=${() => setEd({ nombre: '', precio: 0, sistema: '', activo: true })}>+ Trabajo<//></div>
+      <span class="muted small">${l.length} trabajos del mecánico</span><div style="flex:1"></div>${!RO && html`<${Btn} onClick=${() => setEd({ nombre: '', precio: 0, sistema: '', activo: true })}>+ Trabajo<//>`}</div>
     <${Card} flush><div class="scroll"><table><thead><tr><th>Sistema</th><th>Trabajo</th><th class="num">Precio</th><th></th></tr></thead>
-      <tbody>${f.map((x) => html`<tr class=${x.activo ? '' : 'rechazado'}><td class="small">${x.sistema || ''}</td><td>${x.nombre}</td><td class="num mono">${dinero(x.precio)}</td><td><${Btn} sm variant="ghost" onClick=${() => setEd(x)}>Editar<//></td></tr>`)}</tbody></table></div><//>
+      <tbody>${f.map((x) => html`<tr class=${x.activo ? '' : 'rechazado'}><td class="small">${x.sistema || ''}</td><td>${x.nombre}</td><td class="num mono">${dinero(x.precio)}</td><td>${!RO && html`<${Btn} sm variant="ghost" onClick=${() => setEd(x)}>Editar<//>`}</td></tr>`)}</tbody></table></div><//>
     ${ed && html`<${Trabajo} x=${ed} onCerrar=${() => setEd(null)} onListo=${() => { setEd(null); c.recargar(); }} />`}`;
   }}<//>`;
 }

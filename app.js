@@ -23,7 +23,7 @@ export const MENU = [
   { id: 'bajas', oculto: true, modulos: ['aut_baja'], label: 'Administración', archivo: 'admin.js', vista: 'clientes' },
   { id: 'empleados', oculto: true, modulos: ['empleados'], label: 'Administración', archivo: 'admin.js', vista: 'empleados' },
   { id: 'catalogos', oculto: true, modulos: ['diccionario'], label: 'Administración', archivo: 'admin.js', vista: 'proveedores' },
-  { id: 'taller', modulos: ['taller'], label: 'Taller', sub: 'órdenes, flota y combustible', archivo: 'taller.js' },
+  { id: 'taller', modulos: ['taller'], supervisa: true, label: 'Taller', sub: 'órdenes, flota y combustible', archivo: 'taller.js' },
   { id: 'viajes', modulos: ['viajes'], label: 'Viajes y horas', sub: 'salidas y puntualidad', archivo: 'viajes.js' }
 ];
 
@@ -88,7 +88,9 @@ function Shell({ ses, onSalir, onCambiar }) {
   const [ruta, setRuta] = useState(leerRuta());
   const [Comp, setComp] = useState(null);
   const [errorMod, setErrorMod] = useState('');
-  const items = MENU.filter((m) => m.modulos.some((x) => ses.modulos.has(x)) && (!m.roles || m.roles.includes(ses.perfil.rol)));
+  // supervisa: la supervisora lo ve aunque no tenga el módulo (solo supervisa)
+  const items = MENU.filter((m) => (m.modulos.some((x) => ses.modulos.has(x)) || (m.supervisa && ses.perfil.rol === 'supervisora'))
+    && (!m.roles || m.roles.includes(ses.perfil.rol)));
   useEffect(() => {
     const f = () => setRuta(leerRuta());
     window.addEventListener('hashchange', f);
